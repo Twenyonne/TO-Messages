@@ -30,10 +30,16 @@ class SmsActionReceiver : BroadcastReceiver() {
                                 status = Telephony.Sms.STATUS_NONE,
                             )
                         } else {
+                            val errExtra = intent.getIntExtra("errorCode", 0)
+                            val encoded = ((errExtra and 0xFFFF) shl 8) or (resultCode and 0xFF)
+                            android.util.Log.w(
+                                "SmsActionReceiver",
+                                "SMS failed id=$messageId resultCode=$resultCode errorCode=$errExtra"
+                            )
                             repo.markMessageStatus(
                                 messageId = messageId,
                                 type = Telephony.Sms.MESSAGE_TYPE_FAILED,
-                                status = Telephony.Sms.STATUS_FAILED,
+                                status = encoded,
                             )
                         }
                     }

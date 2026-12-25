@@ -75,6 +75,8 @@ fun SettingsScreen(
     onReceiveChimeChange: (ReceiveChime) -> Unit,
     onCustomSendSoundPicked: (String?) -> Unit,
     onCustomReceiveSoundPicked: (String?) -> Unit,
+    onPreviewSendSound: () -> Unit,
+    onPreviewReceiveSound: () -> Unit,
     onResetCustomSounds: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -343,6 +345,7 @@ fun SettingsScreen(
                         activeText = strings.customActive,
                         builtInText = strings.usingBuiltIn,
                         onClick = { sendAudioPicker.launch(arrayOf("audio/*")) },
+                        onPreview = onPreviewSendSound,
                         testTag = "pick_send_sound",
                     )
                     IosInsetDivider(startPadding = 58.dp)
@@ -352,6 +355,7 @@ fun SettingsScreen(
                         activeText = strings.customActive,
                         builtInText = strings.usingBuiltIn,
                         onClick = { receiveAudioPicker.launch(arrayOf("audio/*")) },
+                        onPreview = onPreviewReceiveSound,
                         testTag = "pick_receive_sound",
                     )
                     if (preferences.customSendSoundUri != null || preferences.customReceiveSoundUri != null) {
@@ -463,6 +467,7 @@ private fun CustomAudioRow(
     activeText: String,
     builtInText: String,
     onClick: () -> Unit,
+    onPreview: () -> Unit,
     testTag: String,
 ) {
     val colors = LocalIosColors.current
@@ -470,7 +475,7 @@ private fun CustomAudioRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -482,6 +487,14 @@ private fun CustomAudioRow(
                 text = if (isCustomActive) activeText else builtInText,
                 style = MaterialTheme.typography.bodySmall,
                 color = if (isCustomActive) colors.accentGreen else colors.secondaryLabel,
+            )
+        }
+        IconButton(onClick = onPreview) {
+            Icon(
+                imageVector = Icons.Rounded.VolumeUp,
+                contentDescription = "Preview",
+                tint = colors.accentBlue,
+                modifier = Modifier.size(20.dp),
             )
         }
     }

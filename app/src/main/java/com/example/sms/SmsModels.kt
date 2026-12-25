@@ -74,4 +74,5 @@ data class SmsMessageItem(
     val replyToMessageId: Long?,
     val replyToPreview: String?,
     val sendEffect: SendEffect,
+    val errorCode: Int = 0,
 )

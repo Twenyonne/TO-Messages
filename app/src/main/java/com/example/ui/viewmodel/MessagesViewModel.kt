@@ -69,6 +69,9 @@ class MessagesViewModel(
     private val _activeSims = MutableStateFlow(smsRepo.getActiveSims())
     val activeSims: StateFlow<List<SimCardInfo>> = _activeSims.asStateFlow()
 
+    private val _defaultSmsSubId = MutableStateFlow(smsRepo.getDefaultSmsSubId())
+    val defaultSmsSubId: StateFlow<Int> = _defaultSmsSubId.asStateFlow()
+
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
@@ -168,6 +171,7 @@ class MessagesViewModel(
                 replyToMessageId = meta?.replyToMessageId,
                 replyToPreview = meta?.replyToPreview,
                 sendEffect = SendEffect.fromKey(meta?.sendEffect),
+                errorCode = raw.errorCode,
             )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -184,6 +188,7 @@ class MessagesViewModel(
         _hasContactsPermission.value = smsRepo.hasContactsPermission()
         _isDefaultSmsApp.value = smsRepo.isDefaultSmsApp()
         _activeSims.value = smsRepo.getActiveSims()
+        _defaultSmsSubId.value = smsRepo.getDefaultSmsSubId()
         smsRepo.clearContactCache()
         _refreshTick.value += 1
     }

@@ -107,6 +107,15 @@ class SmsRepository(
         }
     }
 
+    fun getDefaultSmsSubId(): Int {
+        return try {
+            val id = SubscriptionManager.getDefaultSmsSubscriptionId()
+            if (id != SubscriptionManager.INVALID_SUBSCRIPTION_ID) id else -1
+        } catch (_: Exception) {
+            -1
+        }
+    }
+
     suspend fun loadRawConversations(unknownLabel: String): List<RawConversation> = withContext(Dispatchers.IO) {
         if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) {
             return@withContext emptyList()
@@ -226,6 +235,7 @@ class SmsRepository(
                             isOutgoing = type != Telephony.Sms.MESSAGE_TYPE_INBOX,
                             status = deliveryStatus,
                             subId = if (subIdx >= 0) cursor.getInt(subIdx) else -1,
+                            errorCode = if (deliveryStatus == MessageDeliveryStatus.FAILED) rawStatus else 0,
                         )
                     )
                 }
@@ -344,7 +354,13 @@ class SmsRepository(
         replyToPreview: String? = null,
         sendEffect: SendEffect = SendEffect.NORMAL,
     ): Result<Long> = withContext(Dispatchers.IO) {
-        val cleanAddress = address.trim()
+        val rawAddr = address.trim()
+        // Strip spaces, dashes, parentheses, and invisible Unicode bidi marks on phone numbers.
+        val cleanAddress = if (rawAddr.none { it.isLetter() }) {
+            rawAddr.replace(Regex("[^0-9+*#]"), "")
+        } else {
+            rawAddr
+        }
         val cleanBody = body.trim()
         if (cleanAddress.isEmpty() || cleanBody.isEmpty()) {
             return@withContext Result.failure(IllegalArgumentException("Empty address or body"))
@@ -376,7 +392,8 @@ class SmsRepository(
                 return@withContext Result.failure(IllegalArgumentException("Message could not be encoded"))
             }
 
-            val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
             val sentIntents = ArrayList<PendingIntent>(parts.size)
             val deliveredIntents = ArrayList<PendingIntent>(parts.size)
             val baseRequestCode = if (messageId > 0L) {
@@ -658,5 +675,6 @@ class SmsRepository(
         val isOutgoing: Boolean,
         val status: MessageDeliveryStatus,
         val subId: Int,
+        val errorCode: Int = 0,
     )
 }

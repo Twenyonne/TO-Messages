@@ -139,6 +139,7 @@ fun ChatScreen(
     globalBubbleStyle: BubbleStyle,
     threadBubbleOverride: String?,
     activeSims: List<SimCardInfo>,
+    defaultSmsSubId: Int,
     preferredSubId: Int,
     activeEffect: SendEffect?,
     onClearEffect: () -> Unit,
@@ -167,10 +168,13 @@ fun ChatScreen(
     var selectedMessageForTapback by remember { mutableStateOf<SmsMessageItem?>(null) }
     var showPlusSheet by remember { mutableStateOf(false) }
     var showEffectSheet by remember { mutableStateOf(false) }
-    var selectedSubId by remember(preferredSubId, activeSims) {
+    var selectedSubId by remember(preferredSubId, defaultSmsSubId, activeSims) {
         mutableStateOf(
-            if (preferredSubId >= 0) preferredSubId
-            else activeSims.firstOrNull()?.subscriptionId ?: -1
+            when {
+                preferredSubId >= 0 && activeSims.any { it.subscriptionId == preferredSubId } -> preferredSubId
+                defaultSmsSubId >= 0 && activeSims.any { it.subscriptionId == defaultSmsSubId } -> defaultSmsSubId
+                else -> activeSims.firstOrNull()?.subscriptionId ?: -1
+            }
         )
     }
 
@@ -182,6 +186,10 @@ fun ChatScreen(
         BubbleStyle.SMS_GREEN.key -> BubbleStyle.SMS_GREEN
         BubbleStyle.IOS_BLUE.key -> BubbleStyle.IOS_BLUE
         else -> globalBubbleStyle
+    }
+    // Mobile carriers cannot receive SMS replies to alphabetic sender IDs like "My_irancel".
+    val isSenderIdOnly = remember(address) {
+        address.any { it.isLetter() }
     }
 
     val outgoingBrush = if (effectiveBubbleStyle == BubbleStyle.SMS_GREEN) {
@@ -457,6 +465,29 @@ fun ChatScreen(
                 }
             }
 
+            // Warn cleanly if this sender is an alphanumeric service ID (cannot receive replies)
+            if (isSenderIdOnly) {
+                Surface(
+                    color = colors.groupedBackground.takeIf { !colors.isDark } ?: colors.cardBackground,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = if (LocalLayoutDirection.current == LayoutDirection.Rtl) {
+                            "این سرشماره یک‌طرفه است ($address) و اپراتور اجازه ارسال پاسخ به آن را نمی‌دهد."
+                        } else {
+                            "Replies cannot be sent to service sender ID \"$address\"."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.secondaryLabel,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    )
+                }
+            }
+
             // Dual-SIM Selector Pill (shown only on multi-SIM phones)
             if (activeSims.size >= 2) {
                 Row(
@@ -468,6 +499,17 @@ fun ChatScreen(
                 ) {
                     activeSims.forEach { sim ->
                         val isSelected = selectedSubId == sim.subscriptionId
+                        val cleanSimLabel = remember(sim) {
+                            val disp = sim.displayName.trim()
+                            val carr = sim.carrierName.trim()
+                            when {
+                                disp.isNotBlank() && carr.isNotBlank() && disp.contains(carr, ignoreCase = true) -> carr
+                                disp.isNotBlank() && carr.isNotBlank() && carr.contains(disp, ignoreCase = true) -> carr
+                                carr.isNotBlank() -> carr
+                                disp.isNotBlank() -> disp
+                                else -> "${strings.simPrefix} ${sim.slotIndex + 1}"
+                            }
+                        }
                         Row(
                             modifier = Modifier
                                 .clip(CircleShape)
@@ -476,7 +518,7 @@ fun ChatScreen(
                                     selectedSubId = sim.subscriptionId
                                     onSelectSim(sim.subscriptionId)
                                 }
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
@@ -487,9 +529,10 @@ fun ChatScreen(
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = sim.carrierName.ifBlank { "${strings.simPrefix} ${sim.slotIndex + 1}" },
+                                text = cleanSimLabel,
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = if (isSelected) sendAccent else colors.secondaryLabel,
+                                maxLines = 1,
                             )
                         }
                     }
@@ -974,13 +1017,16 @@ private fun MessageBubbleRow(
                             onLongClick = onLongPress,
                             onDoubleClick = onReplySwipe,
                         )
+                        .widthIn(min = 38.dp)
                         .padding(start = tailPadStart, end = tailPadEnd, top = 8.dp, bottom = 8.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = message.body,
                         style = MaterialTheme.typography.bodyLarge.copy(
                             fontSize = if (message.body.length <= 3 && message.body.any { it.code > 0x2000 }) 34.sp else 16.sp,
-                            lineHeight = 21.sp,
+                            lineHeight = 22.sp,
+                            textDirection = androidx.compose.ui.text.style.TextDirection.Content,
                         ),
                         color = (if (message.isOutgoing) Color.White else colors.incomingText).copy(alpha = contentAlpha),
                     )
@@ -1004,6 +1050,24 @@ private fun MessageBubbleRow(
 
         // Delivery status under latest outgoing message (or failed messages)
         if (message.status == MessageDeliveryStatus.FAILED) {
+            val resCode = message.errorCode and 0xFF
+            val modemErr = (message.errorCode ushr 8) and 0xFFFF
+            val reasonText = when (resCode) {
+                android.telephony.SmsManager.RESULT_ERROR_RADIO_OFF -> "Radio off"
+                android.telephony.SmsManager.RESULT_ERROR_NO_SERVICE -> "No service"
+                android.telephony.SmsManager.RESULT_ERROR_NULL_PDU -> "Null PDU"
+                android.telephony.SmsManager.RESULT_ERROR_LIMIT_EXCEEDED -> "Limit exceeded"
+                android.telephony.SmsManager.RESULT_ERROR_SHORT_CODE_NOT_ALLOWED,
+                android.telephony.SmsManager.RESULT_ERROR_SHORT_CODE_NEVER_ALLOWED -> "Short code blocked"
+                android.telephony.SmsManager.RESULT_ERROR_GENERIC_FAILURE ->
+                    if (modemErr > 0) "Error $modemErr" else "Generic failure"
+                else -> if (resCode > 0) "Code $resCode" else ""
+            }
+            val failedLabel = if (reasonText.isNotEmpty()) {
+                "${strings.failed} ($reasonText) · ${strings.tapToRetry}"
+            } else {
+                "${strings.failed} · ${strings.tapToRetry}"
+            }
             Row(
                 modifier = Modifier
                     .padding(top = 3.dp, end = 6.dp)
@@ -1013,7 +1077,7 @@ private fun MessageBubbleRow(
                 Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = colors.destructive, modifier = Modifier.size(13.dp))
                 Spacer(Modifier.width(3.dp))
                 Text(
-                    text = "${strings.failed} · ${strings.tapToRetry}",
+                    text = failedLabel,
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                     color = colors.destructive,
                 )

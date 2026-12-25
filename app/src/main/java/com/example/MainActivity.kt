@@ -55,6 +55,7 @@ class MainActivity : ComponentActivity() {
             val hasContactsPerm by vm.hasContactsPermission.collectAsStateWithLifecycle()
             val isDefaultSms by vm.isDefaultSmsApp.collectAsStateWithLifecycle()
             val activeSims by vm.activeSims.collectAsStateWithLifecycle()
+            val defaultSmsSubId by vm.defaultSmsSubId.collectAsStateWithLifecycle()
             val contactResults by vm.contactSearchResults.collectAsStateWithLifecycle()
             val activeEffect by vm.activeEffect.collectAsStateWithLifecycle()
             val sendError by vm.sendError.collectAsStateWithLifecycle()
@@ -160,6 +161,7 @@ class MainActivity : ComponentActivity() {
                                 globalBubbleStyle = prefs.bubbleStyle,
                                 threadBubbleOverride = activeThreadMeta?.bubbleStyleOverride ?: convo?.bubbleStyleOverride,
                                 activeSims = activeSims,
+                                defaultSmsSubId = defaultSmsSubId,
                                 preferredSubId = activeThreadMeta?.preferredSubId ?: convo?.preferredSubId ?: -1,
                                 activeEffect = activeEffect,
                                 onClearEffect = vm::clearActiveEffect,
@@ -231,6 +233,8 @@ class MainActivity : ComponentActivity() {
                                 onReceiveChimeChange = vm::setReceiveChime,
                                 onCustomSendSoundPicked = vm::setCustomSendSound,
                                 onCustomReceiveSoundPicked = vm::setCustomReceiveSound,
+                                onPreviewSendSound = { vm.soundManager.playSendSound() },
+                                onPreviewReceiveSound = { vm.soundManager.playReceiveSound() },
                                 onResetCustomSounds = vm::resetCustomSounds,
                                 onBack = vm::navigateBack,
                             )
