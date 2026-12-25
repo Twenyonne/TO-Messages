@@ -1,0 +1,77 @@
+package com.example.sms
+
+import androidx.compose.runtime.Immutable
+
+enum class MessageDeliveryStatus {
+    RECEIVED,
+    SENDING,
+    SENT,
+    DELIVERED,
+    FAILED,
+}
+
+enum class SendEffect(val key: String) {
+    NORMAL("normal"),
+    SLAM("slam"),
+    GENTLE("gentle"),
+    CONFETTI("confetti"),
+    HEARTS("hearts");
+
+    companion object {
+        fun fromKey(key: String?): SendEffect =
+            entries.firstOrNull { it.key == key } ?: NORMAL
+    }
+}
+
+val TapbackEmojis = listOf("❤️", "👍", "👎", "😂", "‼️", "❓")
+
+@Immutable
+data class ContactInfo(
+    val name: String,
+    val phoneNumber: String,
+    val photoUri: String? = null,
+    val label: String = "",
+)
+
+@Immutable
+data class SimCardInfo(
+    val subscriptionId: Int,
+    val slotIndex: Int,
+    val displayName: String,
+    val carrierName: String,
+)
+
+@Immutable
+data class ConversationItem(
+    val threadId: Long,
+    val address: String,
+    val displayName: String,
+    val photoUri: String?,
+    val snippet: String,
+    val timestamp: Long,
+    val unreadCount: Int,
+    val isPinned: Boolean,
+    val pinOrder: Long,
+    val isMuted: Boolean,
+    val draftText: String,
+    val bubbleStyleOverride: String?,
+    val preferredSubId: Int,
+    val lastMessageOutgoing: Boolean,
+    val colorIndex: Int,
+)
+
+@Immutable
+data class SmsMessageItem(
+    val id: Long,
+    val threadId: Long,
+    val address: String,
+    val body: String,
+    val timestamp: Long,
+    val isOutgoing: Boolean,
+    val status: MessageDeliveryStatus,
+    val subId: Int,
+    val reactionEmoji: String?,
+    val replyToMessageId: Long?,
+    val replyToPreview: String?,
+    val sendEffect: SendEffect,
+)

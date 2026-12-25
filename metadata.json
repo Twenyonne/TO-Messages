@@ -1,0 +1,6 @@
+{
+  "name": "TO Messages",
+  "description": "An iOS-inspired Android default SMS messenger with dual English/Persian support, custom chimes, Tapback reactions, inline replies, and dual-SIM support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

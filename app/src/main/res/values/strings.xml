@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">TO Messages</string>
+    <string name="notification_channel_sms_name">Incoming Messages</string>
+    <string name="notification_channel_sms_desc">Notifications and chimes for incoming SMS messages</string>
+    <string name="action_reply">Reply</string>
+    <string name="action_mark_read">Mark Read</string>
+    <string name="reply_hint">Text Message</string>
+</resources>

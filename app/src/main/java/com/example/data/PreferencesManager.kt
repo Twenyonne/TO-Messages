@@ -1,0 +1,90 @@
+package com.example.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.example.ui.theme.AppLanguage
+import com.example.ui.theme.AppThemeMode
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+enum class BubbleStyle(val key: String) {
+    IOS_BLUE("blue"),
+    SMS_GREEN("green"),
+}
+
+enum class ReceiveChime(val key: String) {
+    TRI_TONE("tri_tone"),
+    CRYSTAL_NOTE("crystal_note"),
+    AURORA("aurora"),
+}
+
+data class AppPreferences(
+    val language: AppLanguage = AppLanguage.ENGLISH,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val bubbleStyle: BubbleStyle = BubbleStyle.IOS_BLUE,
+    val soundsEnabled: Boolean = true,
+    val hapticsEnabled: Boolean = true,
+    val receiveChime: ReceiveChime = ReceiveChime.TRI_TONE,
+    val customSendSoundUri: String? = null,
+    val customReceiveSoundUri: String? = null,
+)
+
+class PreferencesManager(context: Context) {
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val _preferences = MutableStateFlow(load())
+    val preferences: StateFlow<AppPreferences> = _preferences.asStateFlow()
+
+    private fun load(): AppPreferences {
+        val langCode = prefs.getString(KEY_LANGUAGE, AppLanguage.ENGLISH.code)
+        val themeStr = prefs.getString(KEY_THEME, AppThemeMode.SYSTEM.name)
+        val bubbleStr = prefs.getString(KEY_BUBBLE_STYLE, BubbleStyle.IOS_BLUE.key)
+        val chimeStr = prefs.getString(KEY_RECEIVE_CHIME, ReceiveChime.TRI_TONE.key)
+        return AppPreferences(
+            language = AppLanguage.entries.firstOrNull { it.code == langCode } ?: AppLanguage.ENGLISH,
+            themeMode = AppThemeMode.entries.firstOrNull { it.name == themeStr } ?: AppThemeMode.SYSTEM,
+            bubbleStyle = BubbleStyle.entries.firstOrNull { it.key == bubbleStr } ?: BubbleStyle.IOS_BLUE,
+            soundsEnabled = prefs.getBoolean(KEY_SOUNDS_ENABLED, true),
+            hapticsEnabled = prefs.getBoolean(KEY_HAPTICS_ENABLED, true),
+            receiveChime = ReceiveChime.entries.firstOrNull { it.key == chimeStr } ?: ReceiveChime.TRI_TONE,
+            customSendSoundUri = prefs.getString(KEY_CUSTOM_SEND_URI, null)?.takeIf { it.isNotBlank() },
+            customReceiveSoundUri = prefs.getString(KEY_CUSTOM_RECEIVE_URI, null)?.takeIf { it.isNotBlank() },
+        )
+    }
+
+    private fun update(block: SharedPreferences.Editor.() -> Unit) {
+        prefs.edit().apply(block).apply()
+        _preferences.value = load()
+    }
+
+    fun setLanguage(language: AppLanguage) = update { putString(KEY_LANGUAGE, language.code) }
+    fun setThemeMode(mode: AppThemeMode) = update { putString(KEY_THEME, mode.name) }
+    fun setBubbleStyle(style: BubbleStyle) = update { putString(KEY_BUBBLE_STYLE, style.key) }
+    fun setSoundsEnabled(enabled: Boolean) = update { putBoolean(KEY_SOUNDS_ENABLED, enabled) }
+    fun setHapticsEnabled(enabled: Boolean) = update { putBoolean(KEY_HAPTICS_ENABLED, enabled) }
+    fun setReceiveChime(chime: ReceiveChime) = update { putString(KEY_RECEIVE_CHIME, chime.key) }
+    fun setCustomSendSoundUri(uri: String?) = update {
+        if (uri.isNullOrBlank()) remove(KEY_CUSTOM_SEND_URI) else putString(KEY_CUSTOM_SEND_URI, uri)
+    }
+    fun setCustomReceiveSoundUri(uri: String?) = update {
+        if (uri.isNullOrBlank()) remove(KEY_CUSTOM_RECEIVE_URI) else putString(KEY_CUSTOM_RECEIVE_URI, uri)
+    }
+    fun resetCustomSounds() = update {
+        remove(KEY_CUSTOM_SEND_URI)
+        remove(KEY_CUSTOM_RECEIVE_URI)
+    }
+
+    companion object {
+        private const val PREFS_NAME = "to_messages_prefs"
+        private const val KEY_LANGUAGE = "language"
+        private const val KEY_THEME = "theme_mode"
+        private const val KEY_BUBBLE_STYLE = "bubble_style"
+        private const val KEY_SOUNDS_ENABLED = "sounds_enabled"
+        private const val KEY_HAPTICS_ENABLED = "haptics_enabled"
+        private const val KEY_RECEIVE_CHIME = "receive_chime"
+        private const val KEY_CUSTOM_SEND_URI = "custom_send_uri"
+        private const val KEY_CUSTOM_RECEIVE_URI = "custom_receive_uri"
+    }
+}

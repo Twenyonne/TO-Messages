@@ -1,0 +1,526 @@
+package com.example.ui.screens
+
+import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
+import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SimCard
+import androidx.compose.material.icons.rounded.Vibration
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.AppPreferences
+import com.example.data.BubbleStyle
+import com.example.data.ReceiveChime
+import com.example.ui.components.IosGroupedSection
+import com.example.ui.components.IosInsetDivider
+import com.example.ui.components.IosSwitch
+import com.example.ui.theme.AppLanguage
+import com.example.ui.theme.AppThemeMode
+import com.example.ui.theme.LocalAppStrings
+import com.example.ui.theme.LocalIosColors
+
+@Composable
+fun SettingsScreen(
+    preferences: AppPreferences,
+    isDefaultSmsApp: Boolean,
+    onRequestDefaultSms: () -> Unit,
+    onLanguageChange: (AppLanguage) -> Unit,
+    onThemeModeChange: (AppThemeMode) -> Unit,
+    onBubbleStyleChange: (BubbleStyle) -> Unit,
+    onSoundsEnabledChange: (Boolean) -> Unit,
+    onHapticsEnabledChange: (Boolean) -> Unit,
+    onReceiveChimeChange: (ReceiveChime) -> Unit,
+    onCustomSendSoundPicked: (String?) -> Unit,
+    onCustomReceiveSoundPicked: (String?) -> Unit,
+    onResetCustomSounds: () -> Unit,
+    onBack: () -> Unit,
+) {
+    BackHandler { onBack() }
+
+    val colors = LocalIosColors.current
+    val strings = LocalAppStrings.current
+    val context = LocalContext.current
+
+    val sendAudioPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Exception) {
+            }
+            onCustomSendSoundPicked(uri.toString())
+        }
+    }
+
+    val receiveAudioPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Exception) {
+            }
+            onCustomReceiveSoundPicked(uri.toString())
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.groupedBackground),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 680.dp)
+                .align(Alignment.TopCenter),
+        ) {
+            // Header
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.barBackground)
+                    .windowInsetsPadding(WindowInsets.statusBars),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("settings_back_button")) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBackIos,
+                            contentDescription = "Back",
+                            tint = colors.accentBlue,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    Text(
+                        text = strings.settings,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.label,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(48.dp))
+                }
+                HorizontalDivider(thickness = 0.5.dp, color = colors.separator)
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(vertical = 18.dp),
+            ) {
+                // Default SMS Role Section
+                IosGroupedSection(header = strings.smsRoleSection) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !isDefaultSmsApp) { onRequestDefaultSms() }
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .testTag("settings_default_sms_row"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SettingsBadgeIcon(
+                            icon = Icons.Rounded.SimCard,
+                            bg = if (isDefaultSmsApp) colors.accentGreen else colors.accentBlue,
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isDefaultSmsApp) strings.defaultSmsActive else strings.defaultSmsBannerTitle,
+                                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
+                                color = colors.label,
+                            )
+                            if (!isDefaultSmsApp) {
+                                Text(
+                                    text = strings.setAsDefault,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.accentBlue,
+                                )
+                            }
+                        }
+                        if (isDefaultSmsApp) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.accentGreen)
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(22.dp))
+
+                // Language & Appearance Section
+                IosGroupedSection(header = strings.appearanceSection) {
+                    // Language Row
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SettingsBadgeIcon(icon = Icons.Rounded.Language, bg = Color(0xFF5856D6))
+                        Spacer(Modifier.width(12.dp))
+                        Text(strings.language, style = MaterialTheme.typography.bodyLarge, color = colors.label, modifier = Modifier.weight(1f))
+                        SegmentedMiniToggle(
+                            options = listOf("English" to (preferences.language == AppLanguage.ENGLISH), "فارسی" to (preferences.language == AppLanguage.PERSIAN)),
+                            onSelect = { index ->
+                                onLanguageChange(if (index == 0) AppLanguage.ENGLISH else AppLanguage.PERSIAN)
+                            },
+                            tagPrefix = "lang",
+                        )
+                    }
+                    IosInsetDivider(startPadding = 58.dp)
+
+                    // Theme Mode Row
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SettingsBadgeIcon(icon = Icons.Rounded.DarkMode, bg = Color(0xFF1C1C1E))
+                        Spacer(Modifier.width(12.dp))
+                        Text(strings.appearance, style = MaterialTheme.typography.bodyLarge, color = colors.label, modifier = Modifier.weight(1f))
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 58.dp, end = 16.dp, bottom = 12.dp),
+                    ) {
+                        SegmentedMiniToggle(
+                            options = listOf(
+                                strings.themeSystem to (preferences.themeMode == AppThemeMode.SYSTEM),
+                                strings.themeLight to (preferences.themeMode == AppThemeMode.LIGHT),
+                                strings.themeDark to (preferences.themeMode == AppThemeMode.DARK),
+                            ),
+                            onSelect = { index ->
+                                val mode = when (index) {
+                                    0 -> AppThemeMode.SYSTEM
+                                    1 -> AppThemeMode.LIGHT
+                                    else -> AppThemeMode.DARK
+                                }
+                                onThemeModeChange(mode)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            tagPrefix = "theme",
+                        )
+                    }
+                    IosInsetDivider(startPadding = 58.dp)
+
+                    // Bubble Style
+                    CheckRow(
+                        label = strings.imessageBlue,
+                        selected = preferences.bubbleStyle == BubbleStyle.IOS_BLUE,
+                        dotColor = colors.accentBlue,
+                        onClick = { onBubbleStyleChange(BubbleStyle.IOS_BLUE) },
+                        testTag = "bubble_blue",
+                    )
+                    IosInsetDivider(startPadding = 58.dp)
+                    CheckRow(
+                        label = strings.classicSmsGreen,
+                        selected = preferences.bubbleStyle == BubbleStyle.SMS_GREEN,
+                        dotColor = colors.accentGreen,
+                        onClick = { onBubbleStyleChange(BubbleStyle.SMS_GREEN) },
+                        testTag = "bubble_green",
+                    )
+                }
+
+                Spacer(Modifier.height(22.dp))
+
+                // Sounds & Haptics Section
+                IosGroupedSection(
+                    header = strings.soundsAndHaptics,
+                    footer = strings.personalNoteFooter,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SettingsBadgeIcon(icon = Icons.Rounded.VolumeUp, bg = Color(0xFFFF2D55))
+                        Spacer(Modifier.width(12.dp))
+                        Text(strings.messageSounds, style = MaterialTheme.typography.bodyLarge, color = colors.label, modifier = Modifier.weight(1f))
+                        IosSwitch(
+                            checked = preferences.soundsEnabled,
+                            onCheckedChange = onSoundsEnabledChange,
+                            testTag = "sounds_switch",
+                        )
+                    }
+                    IosInsetDivider(startPadding = 58.dp)
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SettingsBadgeIcon(icon = Icons.Rounded.Vibration, bg = Color(0xFFFF9500))
+                        Spacer(Modifier.width(12.dp))
+                        Text(strings.haptics, style = MaterialTheme.typography.bodyLarge, color = colors.label, modifier = Modifier.weight(1f))
+                        IosSwitch(
+                            checked = preferences.hapticsEnabled,
+                            onCheckedChange = onHapticsEnabledChange,
+                            testTag = "haptics_switch",
+                        )
+                    }
+                    IosInsetDivider(startPadding = 58.dp)
+
+                    // Chime options (tap to select + preview!)
+                    ChimeRow(
+                        label = strings.chimeTriTone,
+                        selected = preferences.receiveChime == ReceiveChime.TRI_TONE && preferences.customReceiveSoundUri == null,
+                        onClick = { onReceiveChimeChange(ReceiveChime.TRI_TONE) },
+                    )
+                    IosInsetDivider(startPadding = 58.dp)
+                    ChimeRow(
+                        label = strings.chimeCrystalNote,
+                        selected = preferences.receiveChime == ReceiveChime.CRYSTAL_NOTE && preferences.customReceiveSoundUri == null,
+                        onClick = { onReceiveChimeChange(ReceiveChime.CRYSTAL_NOTE) },
+                    )
+                    IosInsetDivider(startPadding = 58.dp)
+                    ChimeRow(
+                        label = strings.chimeAurora,
+                        selected = preferences.receiveChime == ReceiveChime.AURORA && preferences.customReceiveSoundUri == null,
+                        onClick = { onReceiveChimeChange(ReceiveChime.AURORA) },
+                    )
+                }
+
+                Spacer(Modifier.height(18.dp))
+
+                // Custom Personal Audio Files Section
+                IosGroupedSection(header = strings.customAudioHeader) {
+                    CustomAudioRow(
+                        label = strings.customSendSound,
+                        isCustomActive = preferences.customSendSoundUri != null,
+                        activeText = strings.customActive,
+                        builtInText = strings.usingBuiltIn,
+                        onClick = { sendAudioPicker.launch(arrayOf("audio/*")) },
+                        testTag = "pick_send_sound",
+                    )
+                    IosInsetDivider(startPadding = 58.dp)
+                    CustomAudioRow(
+                        label = strings.customReceiveSound,
+                        isCustomActive = preferences.customReceiveSoundUri != null,
+                        activeText = strings.customActive,
+                        builtInText = strings.usingBuiltIn,
+                        onClick = { receiveAudioPicker.launch(arrayOf("audio/*")) },
+                        testTag = "pick_receive_sound",
+                    )
+                    if (preferences.customSendSoundUri != null || preferences.customReceiveSoundUri != null) {
+                        IosInsetDivider(startPadding = 58.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onResetCustomSounds() }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            SettingsBadgeIcon(icon = Icons.Rounded.Refresh, bg = colors.secondaryLabel)
+                            Spacer(Modifier.width(12.dp))
+                            Text(strings.resetSounds, style = MaterialTheme.typography.bodyLarge, color = colors.accentBlue)
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(22.dp))
+
+                IosGroupedSection(header = strings.aboutSection) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(strings.appName, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = colors.label, modifier = Modifier.weight(1f))
+                        Text("${strings.versionLabel} 1.0", style = MaterialTheme.typography.bodyMedium, color = colors.secondaryLabel)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsBadgeIcon(icon: ImageVector, bg: Color) {
+    Box(
+        modifier = Modifier
+            .size(30.dp)
+            .clip(RoundedCornerShape(7.dp))
+            .background(bg),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(imageVector = icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+    }
+}
+
+@Composable
+private fun CheckRow(
+    label: String,
+    selected: Boolean,
+    dotColor: Color,
+    onClick: () -> Unit,
+    testTag: String,
+) {
+    val colors = LocalIosColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 13.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Spacer(Modifier.width(4.dp))
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(dotColor),
+        )
+        Spacer(Modifier.width(16.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge, color = colors.label, modifier = Modifier.weight(1f))
+        if (selected) {
+            Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.accentBlue, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun ChimeRow(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = LocalIosColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SettingsBadgeIcon(icon = Icons.Rounded.NotificationsActive, bg = Color(0xFF007AFF))
+        Spacer(Modifier.width(12.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge, color = colors.label, modifier = Modifier.weight(1f))
+        if (selected) {
+            Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.accentBlue, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun CustomAudioRow(
+    label: String,
+    isCustomActive: Boolean,
+    activeText: String,
+    builtInText: String,
+    onClick: () -> Unit,
+    testTag: String,
+) {
+    val colors = LocalIosColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SettingsBadgeIcon(icon = Icons.Rounded.AudioFile, bg = Color(0xFF34C759))
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge, color = colors.label)
+            Text(
+                text = if (isCustomActive) activeText else builtInText,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (isCustomActive) colors.accentGreen else colors.secondaryLabel,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SegmentedMiniToggle(
+    options: List<Pair<String, Boolean>>,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    tagPrefix: String = "seg",
+) {
+    val colors = LocalIosColors.current
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(colors.searchFieldBg)
+            .padding(2.dp),
+    ) {
+        options.forEachIndexed { index, (label, selected) ->
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(if (selected) colors.cardBackground else Color.Transparent)
+                    .clickable { onSelect(index) }
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .testTag("${tagPrefix}_$index"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = 12.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    ),
+                    color = if (selected) colors.label else colors.secondaryLabel,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}

@@ -1,0 +1,845 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DriveFileRenameOutline
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SimCard
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.sms.ConversationItem
+import com.example.ui.components.IosAvatar
+import com.example.ui.components.IosInsetDivider
+import com.example.ui.components.IosSearchBar
+import com.example.ui.components.formatRelativeTimestamp
+import com.example.ui.theme.LocalAppStrings
+import com.example.ui.theme.LocalIosColors
+import com.example.ui.viewmodel.ConversationFilter
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ConversationsScreen(
+    conversations: List<ConversationItem>,
+    searchQuery: String,
+    filter: ConversationFilter,
+    hasSmsPermissions: Boolean,
+    isDefaultSmsApp: Boolean,
+    onSearchChange: (String) -> Unit,
+    onFilterChange: (ConversationFilter) -> Unit,
+    onConversationClick: (ConversationItem) -> Unit,
+    onNewMessage: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onRequestPermissions: () -> Unit,
+    onRequestDefaultSms: () -> Unit,
+    onTogglePin: (ConversationItem) -> Unit,
+    onToggleMute: (ConversationItem) -> Unit,
+    onDeleteThread: (ConversationItem) -> Unit,
+    onDeleteMultiple: (Set<Long>) -> Unit,
+    onMarkRead: (Long, Boolean) -> Unit,
+) {
+    val colors = LocalIosColors.current
+    val strings = LocalAppStrings.current
+    val listState = rememberLazyListState()
+    val showCollapsedTitle by remember {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 70 }
+    }
+
+    var isEditMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var pendingDeleteSingle by remember { mutableStateOf<ConversationItem?>(null) }
+    var pendingDeleteBulk by remember { mutableStateOf(false) }
+
+    val filteredConversations = remember(conversations, searchQuery, filter) {
+        val q = searchQuery.trim().lowercase()
+        conversations.filter { item ->
+            val matchesFilter = filter == ConversationFilter.ALL || item.unreadCount > 0
+            val matchesQuery = q.isEmpty() ||
+                item.displayName.lowercase().contains(q) ||
+                item.address.lowercase().contains(q) ||
+                item.snippet.lowercase().contains(q)
+            matchesFilter && matchesQuery
+        }
+    }
+
+    val pinnedItems = remember(filteredConversations, searchQuery, filter) {
+        if (searchQuery.isBlank() && filter == ConversationFilter.ALL) {
+            filteredConversations.filter { it.isPinned }.take(9)
+        } else {
+            emptyList()
+        }
+    }
+
+    val listItems = remember(filteredConversations, pinnedItems) {
+        val pinnedIds = pinnedItems.map { it.threadId }.toSet()
+        filteredConversations.filter { it.threadId !in pinnedIds }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.background),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 680.dp)
+                .align(Alignment.TopCenter),
+        ) {
+            // Top frosted iOS navigation bar
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(if (showCollapsedTitle) colors.barBackground else colors.background)
+                    .windowInsetsPadding(WindowInsets.statusBars),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = {
+                            if (isEditMode) {
+                                isEditMode = false
+                                selectedIds = emptySet()
+                            } else {
+                                isEditMode = true
+                            }
+                        },
+                        modifier = Modifier.testTag("edit_button"),
+                    ) {
+                        Text(
+                            text = if (isEditMode) strings.done else strings.edit,
+                            color = colors.accentBlue,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = if (isEditMode) FontWeight.SemiBold else FontWeight.Normal
+                            ),
+                        )
+                    }
+
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = showCollapsedTitle,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                        ) {
+                            Text(
+                                text = strings.messages,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = colors.label,
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.testTag("settings_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = strings.settings,
+                            tint = colors.accentBlue,
+                            modifier = Modifier.size(23.dp),
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onNewMessage,
+                        modifier = Modifier.testTag("compose_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DriveFileRenameOutline,
+                            contentDescription = strings.newMessage,
+                            tint = colors.accentBlue,
+                            modifier = Modifier.size(23.dp),
+                        )
+                    }
+                }
+                if (showCollapsedTitle) {
+                    HorizontalDivider(thickness = 0.5.dp, color = colors.separator.copy(alpha = 0.7f))
+                }
+            }
+
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(bottom = if (isEditMode) 88.dp else 28.dp),
+            ) {
+                // Collapsible Large Title + Search
+                item(key = "header") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                    ) {
+                        Text(
+                            text = strings.messages,
+                            style = MaterialTheme.typography.displaySmall,
+                            color = colors.label,
+                            modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
+                        )
+                        IosSearchBar(
+                            query = searchQuery,
+                            placeholder = strings.search,
+                            onQueryChange = onSearchChange,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        // Segmented All / Unread filter
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.searchFieldBg)
+                                .padding(2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            FilterPill(
+                                label = strings.allFilter,
+                                selected = filter == ConversationFilter.ALL,
+                                onClick = { onFilterChange(ConversationFilter.ALL) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("filter_all"),
+                            )
+                            val unreadTotal = conversations.count { it.unreadCount > 0 }
+                            val unreadLabel = if (unreadTotal > 0) "${strings.unreadFilter} ($unreadTotal)" else strings.unreadFilter
+                            FilterPill(
+                                label = unreadLabel,
+                                selected = filter == ConversationFilter.UNREAD,
+                                onClick = { onFilterChange(ConversationFilter.UNREAD) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("filter_unread"),
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+
+                // Permissions or Default SMS Role Banner
+                if (!hasSmsPermissions) {
+                    item(key = "perm_banner") {
+                        SetupBannerCard(
+                            title = strings.permissionsBannerTitle,
+                            body = strings.permissionsBannerBody,
+                            buttonLabel = strings.grantAccess,
+                            accent = colors.accentBlue,
+                            onClick = onRequestPermissions,
+                        )
+                    }
+                } else if (!isDefaultSmsApp) {
+                    item(key = "default_banner") {
+                        SetupBannerCard(
+                            title = strings.defaultSmsBannerTitle,
+                            body = strings.defaultSmsBannerBody,
+                            buttonLabel = strings.setAsDefault,
+                            accent = colors.accentGreen,
+                            onClick = onRequestDefaultSms,
+                        )
+                    }
+                }
+
+                // Pinned Grid (iOS 17/18 style)
+                if (pinnedItems.isNotEmpty()) {
+                    item(key = "pinned_grid") {
+                        PinnedGrid(
+                            items = pinnedItems,
+                            isEditMode = isEditMode,
+                            selectedIds = selectedIds,
+                            onItemClick = { item ->
+                                if (isEditMode) {
+                                    selectedIds = toggleSelection(selectedIds, item.threadId)
+                                } else {
+                                    onConversationClick(item)
+                                }
+                            },
+                            onItemLongPress = { onTogglePin(it) },
+                        )
+                    }
+                }
+
+                // Empty State
+                if (listItems.isEmpty() && pinnedItems.isEmpty()) {
+                    item(key = "empty") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 36.dp, vertical = 64.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(72.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.accentBlue.copy(alpha = 0.12f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ChatBubbleOutline,
+                                    contentDescription = null,
+                                    tint = colors.accentBlue,
+                                    modifier = Modifier.size(34.dp),
+                                )
+                            }
+                            Spacer(Modifier.height(16.dp))
+                            Text(
+                                text = if (searchQuery.isNotBlank()) strings.noResults else strings.noMessagesTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = colors.label,
+                                textAlign = TextAlign.Center,
+                            )
+                            if (searchQuery.isBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = strings.noMessagesSubtitle,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.secondaryLabel,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Conversation rows with swipe gestures
+                items(
+                    items = listItems,
+                    key = { it.threadId },
+                ) { item ->
+                    val isSelected = item.threadId in selectedIds
+                    if (isEditMode) {
+                        ConversationRowContent(
+                            item = item,
+                            isEditMode = true,
+                            isSelected = isSelected,
+                            onClick = { selectedIds = toggleSelection(selectedIds, item.threadId) },
+                            onLongClick = {},
+                        )
+                    } else {
+                        val swipeState = rememberSwipeToDismissBoxState(
+                            confirmValueChange = { value ->
+                                when (value) {
+                                    SwipeToDismissBoxValue.StartToEnd -> {
+                                        onTogglePin(item)
+                                        false
+                                    }
+                                    SwipeToDismissBoxValue.EndToStart -> {
+                                        pendingDeleteSingle = item
+                                        false
+                                    }
+                                    SwipeToDismissBoxValue.Settled -> false
+                                }
+                            }
+                        )
+                        SwipeToDismissBox(
+                            state = swipeState,
+                            backgroundContent = {
+                                val direction = swipeState.dismissDirection
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            when (direction) {
+                                                SwipeToDismissBoxValue.StartToEnd -> Color(0xFFFF9F0A)
+                                                SwipeToDismissBoxValue.EndToStart -> colors.destructive
+                                                else -> Color.Transparent
+                                            }
+                                        )
+                                        .padding(horizontal = 24.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = when (direction) {
+                                        SwipeToDismissBoxValue.StartToEnd -> Arrangement.Start
+                                        else -> Arrangement.End
+                                    },
+                                ) {
+                                    if (direction == SwipeToDismissBoxValue.StartToEnd) {
+                                        Icon(Icons.Rounded.PushPin, contentDescription = strings.pin, tint = Color.White)
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            if (item.isPinned) strings.unpin else strings.pin,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    } else if (direction == SwipeToDismissBoxValue.EndToStart) {
+                                        Text(strings.delete, color = Color.White, fontWeight = FontWeight.SemiBold)
+                                        Spacer(Modifier.width(6.dp))
+                                        Icon(Icons.Rounded.Delete, contentDescription = strings.delete, tint = Color.White)
+                                    }
+                                }
+                            },
+                            content = {
+                                ConversationRowContent(
+                                    item = item,
+                                    isEditMode = false,
+                                    isSelected = false,
+                                    onClick = { onConversationClick(item) },
+                                    onLongClick = { onToggleMute(item) },
+                                )
+                            },
+                        )
+                    }
+                    IosInsetDivider(startPadding = 78.dp)
+                }
+            }
+
+            // Edit Mode Bottom Action Bar
+            AnimatedVisibility(visible = isEditMode) {
+                Surface(
+                    color = colors.barBackground,
+                    tonalElevation = 0.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column {
+                        HorizontalDivider(thickness = 0.5.dp, color = colors.separator)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .windowInsetsPadding(WindowInsets.navigationBars)
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    selectedIds.forEach { id -> onMarkRead(id, true) }
+                                    isEditMode = false
+                                    selectedIds = emptySet()
+                                },
+                                enabled = selectedIds.isNotEmpty(),
+                            ) {
+                                Text(strings.markRead, fontWeight = FontWeight.Medium)
+                            }
+                            Text(
+                                text = "${selectedIds.size} ${strings.selectedCountSuffix}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.secondaryLabel,
+                            )
+                            TextButton(
+                                onClick = { pendingDeleteBulk = true },
+                                enabled = selectedIds.isNotEmpty(),
+                            ) {
+                                Text(
+                                    strings.delete,
+                                    color = if (selectedIds.isNotEmpty()) colors.destructive else colors.secondaryLabel,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pendingDeleteSingle?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteSingle = null },
+            title = { Text(strings.deleteConversationTitle) },
+            text = { Text(strings.deleteConversationBody) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteThread(target)
+                        pendingDeleteSingle = null
+                    }
+                ) {
+                    Text(strings.delete, color = colors.destructive, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteSingle = null }) {
+                    Text(strings.cancel)
+                }
+            },
+        )
+    }
+
+    if (pendingDeleteBulk) {
+        AlertDialog(
+            onDismissRequest = { pendingDeleteBulk = false },
+            title = { Text(strings.deleteSelectedTitle) },
+            text = { Text(strings.deleteConversationBody) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteMultiple(selectedIds)
+                        pendingDeleteBulk = false
+                        selectedIds = emptySet()
+                        isEditMode = false
+                    }
+                ) {
+                    Text(strings.delete, color = colors.destructive, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteBulk = false }) {
+                    Text(strings.cancel)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun FilterPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalIosColors.current
+    Box(
+        modifier = modifier
+            .height(32.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) colors.cardBackground else Color.Transparent)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontSize = 13.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+            color = if (selected) colors.label else colors.secondaryLabel,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun SetupBannerCard(
+    title: String,
+    body: String,
+    buttonLabel: String,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    val colors = LocalIosColors.current
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = colors.groupedBackground.takeIf { !colors.isDark } ?: colors.cardBackground,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SimCard,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = colors.label)
+                Spacer(Modifier.height(2.dp))
+                Text(body, style = MaterialTheme.typography.bodySmall, color = colors.secondaryLabel)
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = onClick,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("setup_banner_button"),
+                ) {
+                    Text(buttonLabel, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp))
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PinnedGrid(
+    items: List<ConversationItem>,
+    isEditMode: Boolean,
+    selectedIds: Set<Long>,
+    onItemClick: (ConversationItem) -> Unit,
+    onItemLongPress: (ConversationItem) -> Unit,
+) {
+    val colors = LocalIosColors.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        items.chunked(3).forEach { rowItems ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                rowItems.forEach { item ->
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .combinedClickable(
+                                onClick = { onItemClick(item) },
+                                onLongClick = { onItemLongPress(item) },
+                            )
+                            .padding(vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box {
+                            IosAvatar(
+                                name = item.displayName,
+                                photoUri = item.photoUri,
+                                colorIndex = item.colorIndex,
+                                size = 68.dp,
+                            )
+                            if (isEditMode) {
+                                Icon(
+                                    imageVector = if (item.threadId in selectedIds) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                    contentDescription = null,
+                                    tint = if (item.threadId in selectedIds) colors.accentBlue else Color.White,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .size(22.dp)
+                                        .background(colors.background, CircleShape),
+                                )
+                            } else if (item.unreadCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(16.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.accentBlue)
+                                        .border(2.dp, colors.background, CircleShape),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = item.displayName,
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = colors.label,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
+                    }
+                }
+                repeat(3 - rowItems.size) {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ConversationRowContent(
+    item: ConversationItem,
+    isEditMode: Boolean,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val colors = LocalIosColors.current
+    val strings = LocalAppStrings.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(colors.background)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(start = 6.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // Unread dot or selection circle
+        Box(
+            modifier = Modifier.width(20.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (isEditMode) {
+                Icon(
+                    imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                    contentDescription = null,
+                    tint = if (isSelected) colors.accentBlue else colors.tertiaryLabel,
+                    modifier = Modifier.size(22.dp),
+                )
+            } else if (item.unreadCount > 0) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(colors.accentBlue),
+                )
+            }
+        }
+
+        IosAvatar(
+            name = item.displayName,
+            photoUri = item.photoUri,
+            colorIndex = item.colorIndex,
+            size = 50.dp,
+        )
+        Spacer(Modifier.width(12.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = item.displayName,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 16.sp,
+                        fontWeight = if (item.unreadCount > 0) FontWeight.Bold else FontWeight.SemiBold,
+                    ),
+                    color = colors.label,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = formatRelativeTimestamp(item.timestamp, strings),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 14.sp),
+                    color = if (item.unreadCount > 0) colors.accentBlue else colors.secondaryLabel,
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = colors.tertiaryLabel,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Spacer(Modifier.height(2.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (item.draftText.isNotBlank()) {
+                    Icon(
+                        imageVector = Icons.Outlined.EditNote,
+                        contentDescription = null,
+                        tint = colors.accentBlue,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .padding(end = 2.dp),
+                    )
+                }
+                Text(
+                    text = item.draftText.ifBlank { item.snippet.ifBlank { strings.noPreview } },
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 19.sp),
+                    color = colors.secondaryLabel,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (item.isMuted) {
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        imageVector = Icons.Outlined.NotificationsOff,
+                        contentDescription = strings.mute,
+                        tint = colors.secondaryLabel,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                if (item.isPinned) {
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.PushPin,
+                        contentDescription = strings.pinned,
+                        tint = colors.accentOrangeOrGray(),
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun com.example.ui.theme.IosColors.accentOrangeOrGray(): Color = Color(0xFFFF9500)
+
+private fun toggleSelection(set: Set<Long>, id: Long): Set<Long> =
+    if (id in set) set - id else set + id
