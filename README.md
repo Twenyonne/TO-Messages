@@ -6,8 +6,8 @@
   </p>
 
   <p>
-    <a href="https://github.com/osvald21/TO-Messages/releases/latest">
-      <img src="https://img.shields.io/github/v/release/osvald21/TO-Messages?label=Release&color=007AFF" alt="Latest Release" />
+    <a href="https://github.com/Twenyonne/TO-Messages/releases/latest">
+      <img src="https://img.shields.io/github/v/release/Twenyonne/TO-Messages?label=Release&color=007AFF" alt="Latest Release" />
     </a>
     <img src="https://img.shields.io/badge/Android-7.0%2B%20(API%2024)-34C759" alt="Min SDK 24" />
     <img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF" alt="Kotlin & Jetpack Compose" />
@@ -85,7 +85,7 @@
 
 ## Releases & Updates
 
-Pre-built signed APKs are published automatically in [**GitHub Releases**](https://github.com/osvald21/TO-Messages/releases) on pushes to `main`/`master` (using `versionName` from `app/build.gradle.kts`, e.g. `v1.7.0`) or whenever a version tag (`v*`) is pushed.
+Pre-built signed APKs are published automatically in [**GitHub Releases**](https://github.com/Twenyonne/TO-Messages/releases) on pushes to `main`/`master` (using `versionName` from `app/build.gradle.kts`, e.g. `v1.7.0`) or whenever a version tag (`v*`) is pushed.
 
 Inside the app, you can also open **Settings → Check for Updates** to compare your installed version against the latest GitHub release tag.
 
@@ -112,7 +112,7 @@ The workflow at `.github/workflows/android-build.yml`:
 
 ## Copyright, License & Forking Policy
 
-**Copyright © 2026 [osvald21](https://github.com/osvald21) ([@Espierz](https://t.me/Espierz)). All rights reserved under the [GNU General Public License v3.0 (GPL-3.0)](LICENSE).**
+**Copyright © 2026 [Twenyonne](https://github.com/Twenyonne) ([@Espierz](https://t.me/Espierz)). All rights reserved under the [GNU General Public License v3.0 (GPL-3.0)](LICENSE).**
 
 ### Usage Terms
 - **Personal & End-User Use:** You may freely download, install, and use **TO Messages** for personal or organizational messaging at no cost.
@@ -121,18 +121,18 @@ The workflow at `.github/workflows/android-build.yml`:
 ### Forking, Redistribution & Contribution Rules
 Forks, bug fixes, and pull requests are welcome, provided you strictly follow these rules:
 1. **Stay Open Source (GPL-3.0):** Any fork, derivative work, or compiled APK distributed publicly **must** also be licensed under **GNU GPL v3.0** with its full, matching source code made publicly available. Closed-source or proprietary redistribution is strictly prohibited.
-2. **Preserve Copyright & Attribution:** Original copyright headers and attribution to **osvald21 (@Espierz)** and the upstream repository (`osvald21/TO-Messages`) must be kept intact.
+2. **Preserve Copyright & Attribution:** Original copyright headers and attribution to **Twenyonne (@Espierz)** and the upstream repository (`Twenyonne/TO-Messages`) must be kept intact.
 3. **Document Changes & Rebrand Forks:** If you distribute modified APKs or builds based on this project, you **must**:
    - Clearly state what was changed and when.
    - Change the app name, launcher icon, `applicationId` (`com.aistudio.tomessages.rkvxnq`), and signing keystore so your fork is not mistaken for an official release.
 4. **No Impersonation:** You may not publish unmodified or modified clones under the **TO Messages** branding or claim affiliation with `@Espierz` on app stores, Telegram channels, or mirror sites.
 
 ### قوانین کپی‌رایت، فورک و استفاده (فارسی)
-تمامی حقوق مادی و معنوی این پروژه متعلق به توسعه‌دهنده (**osvald21 / [@Espierz](https://t.me/Espierz)**) بوده و تحت مجوز **[GNU GPL v3.0](LICENSE)** منتشر شده است:
+تمامی حقوق مادی و معنوی این پروژه متعلق به توسعه‌دهنده (**Twenyonne / [@Espierz](https://t.me/Espierz)**) بوده و تحت مجوز **[GNU GPL v3.0](LICENSE)** منتشر شده است:
 - **استفاده شخصی:** نصب و استفاده از نسخه رسمی **TO Messages** برای همه کاربران کاملاً رایگان است (بدون گارانتی و با تعرفه عادی پیامک اپراتور).
 - **قوانین فورک و انتشار مجدد:**
   - هرگونه فورک یا نسخه تغییر‌یافته که به‌صورت عمومی منتشر شود، **باید** متن‌باز (تحت همین مجوز **GPL-3.0**) باقی بماند و منبع کد آن در دسترس باشد؛ استفاده تجاری انحصاری یا بسته‌کردن سورس‌کد مجاز نیست.
-  - حفظ نام سازنده اصلی (**osvald21 / @Espierz**) و ذکر تغییرات انجام‌شده در فورک الزامی است.
+  - حفظ نام سازنده اصلی (**Twenyonne / @Espierz**) و ذکر تغییرات انجام‌شده در فورک الزامی است.
   - در صورت انتشار نسخه تغییر‌یافته (APK)، تغییر نام اپلیکیشن، آیکون، شناسه پکیج (`applicationId`) و کلید امضا الزامی است تا به‌عنوان نسخه رسمی جا زده نشود.
 
 ---
@@ -140,4 +140,4 @@ Forks, bug fixes, and pull requests are welcome, provided you strictly follow th
 ## Contact
 
 - **Developer:** [@Espierz](https://t.me/Espierz) (Telegram)
-- **Repository:** [osvald21/TO-Messages](https://github.com/osvald21/TO-Messages)
+- **Repository:** [Twenyonne/TO-Messages](https://github.com/Twenyonne/TO-Messages)
