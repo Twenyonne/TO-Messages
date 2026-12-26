@@ -85,7 +85,7 @@
 
 ## Releases & Updates
 
-Pre-built signed APKs are published automatically in [**GitHub Releases**](https://github.com/osvald21/TO-Messages/releases) on pushes to `main`/`master` (using `versionName` from `app/build.gradle.kts`, e.g. `v1.6.0`) or whenever a version tag (`v*`) is pushed.
+Pre-built signed APKs are published automatically in [**GitHub Releases**](https://github.com/osvald21/TO-Messages/releases) on pushes to `main`/`master` (using `versionName` from `app/build.gradle.kts`, e.g. `v1.7.0`) or whenever a version tag (`v*`) is pushed.
 
 Inside the app, you can also open **Settings → Check for Updates** to compare your installed version against the latest GitHub release tag.
 

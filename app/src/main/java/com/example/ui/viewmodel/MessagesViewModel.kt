@@ -131,12 +131,18 @@ class MessagesViewModel(
     private val _hasOlderMessages = MutableStateFlow(false)
     val hasOlderMessages: StateFlow<Boolean> = _hasOlderMessages.asStateFlow()
 
+    private data class ThreadCacheEntry(
+        val messages: List<SmsMessageItem>,
+        val hasMore: Boolean,
+        val loadedLimit: Int,
+    )
+
     private val _cachedConversations = MutableStateFlow<List<SmsRepository.RawConversation>>(emptyList())
     private val _postOpenHydrationJob = kotlinx.coroutines.flow.MutableStateFlow<Job?>(null)
     private val cacheLock = Any()
-    private val threadMessagesCache = object : LinkedHashMap<Long, Pair<List<SmsMessageItem>, Boolean>>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Pair<List<SmsMessageItem>, Boolean>>?): Boolean {
-            return size > 12
+    private val threadMessagesCache = object : LinkedHashMap<Long, ThreadCacheEntry>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, ThreadCacheEntry>?): Boolean {
+            return size > 16
         }
     }
     @Volatile
@@ -168,7 +174,7 @@ class MessagesViewModel(
                 if (cached.isNotEmpty()) {
                     _cachedConversations.value = cached
                     _isConversationsLoaded.value = true
-                    warmTopThreadsOnce(cached.take(3).map { it.threadId })
+                    warmTopThreadsOnce(cached.take(5).map { it.threadId })
                 }
             } catch (_: Exception) {
             }
@@ -183,12 +189,19 @@ class MessagesViewModel(
                 val alreadyCached = synchronized(cacheLock) { threadMessagesCache.containsKey(tid) }
                 if (alreadyCached) continue
                 try {
-                    val (rawList, hasMore) = smsRepo.loadMessagesForThreadPaged(tid, FAST_OPEN_PAGE_SIZE)
+                    var limit = INITIAL_MESSAGE_PAGE_SIZE
+                    var (rawList, hasMore) = smsRepo.loadMessagesForThreadPaged(tid, limit)
+                    if (hasMore && com.example.sms.SmsSmartFormat.hasUnmatchedReaction(rawList)) {
+                        limit = FULL_HISTORY_LIMIT
+                        val expanded = smsRepo.loadMessagesForThreadPaged(tid, FULL_HISTORY_LIMIT)
+                        rawList = expanded.first
+                        hasMore = expanded.second
+                    }
                     val metaList = metaDao.observeMessageMetaForThreadOnce(tid)
                     val processed = buildProcessedMessages(rawList, metaList)
                     synchronized(cacheLock) {
                         if (!threadMessagesCache.containsKey(tid)) {
-                            threadMessagesCache[tid] = processed to hasMore
+                            threadMessagesCache[tid] = ThreadCacheEntry(processed, hasMore, limit)
                         }
                     }
                 } catch (_: Exception) {
@@ -321,6 +334,7 @@ class MessagesViewModel(
         val threadId: Long?,
         val rawList: List<SmsRepository.RawSmsMessage>,
         val hasMore: Boolean,
+        val effectiveLimit: Int,
     )
 
     private data class MetaThreadBatch(
@@ -334,8 +348,9 @@ class MessagesViewModel(
         _messagePageLimit,
     ) { threadId, _, pageLimit ->
         if (threadId == null || threadId <= 0L) {
-            RawThreadBatch(threadId, emptyList(), false)
+            RawThreadBatch(threadId, emptyList(), false, pageLimit)
         } else {
+            var effectiveLimit = pageLimit
             var (list, hasMore) = smsRepo.loadMessagesForThreadPaged(threadId, pageLimit)
             // Defer full-history scan until after initial chat open animation settles (pageLimit > FAST_OPEN_PAGE_SIZE)
             if (pageLimit > FAST_OPEN_PAGE_SIZE &&
@@ -343,14 +358,15 @@ class MessagesViewModel(
                 pageLimit < FULL_HISTORY_LIMIT &&
                 com.example.sms.SmsSmartFormat.hasUnmatchedReaction(list)
             ) {
+                effectiveLimit = FULL_HISTORY_LIMIT
                 val expanded = smsRepo.loadMessagesForThreadPaged(threadId, FULL_HISTORY_LIMIT)
                 list = expanded.first
                 hasMore = expanded.second
             }
-            RawThreadBatch(threadId, list, hasMore)
+            RawThreadBatch(threadId, list, hasMore, effectiveLimit)
         }
     }.flowOn(Dispatchers.IO)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), RawThreadBatch(null, emptyList(), false))
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), RawThreadBatch(null, emptyList(), false, INITIAL_MESSAGE_PAGE_SIZE))
 
     private val activeMetaBatch: StateFlow<MetaThreadBatch> = _activeThreadId
         .flatMapLatest { threadId ->
@@ -382,9 +398,9 @@ class MessagesViewModel(
         if (rawBatch.threadId != activeId || metaBatch.threadId != activeId || metaBatch.metaList == null) {
             val cached = synchronized(cacheLock) { threadMessagesCache[activeId] }
             return@combine if (cached != null) {
-                _hasOlderMessages.value = cached.second
+                _hasOlderMessages.value = cached.hasMore
                 _isMessagesLoaded.value = true
-                cached.first
+                cached.messages
             } else {
                 emptyList()
             }
@@ -392,7 +408,7 @@ class MessagesViewModel(
 
         val processed = buildProcessedMessages(rawBatch.rawList, metaBatch.metaList)
         synchronized(cacheLock) {
-            threadMessagesCache[activeId] = processed to rawBatch.hasMore
+            threadMessagesCache[activeId] = ThreadCacheEntry(processed, rawBatch.hasMore, rawBatch.effectiveLimit)
         }
         _hasOlderMessages.value = rawBatch.hasMore
         _isMessagesLoaded.value = true
@@ -485,14 +501,18 @@ class MessagesViewModel(
         context: android.content.Context,
     ) {
         _postOpenHydrationJob.value?.cancel()
-        val hasCached = synchronized(cacheLock) { threadMessagesCache.containsKey(threadId) }
-        if (_activeThreadId.value != threadId && !hasCached) {
+        val cachedEntry = synchronized(cacheLock) { threadMessagesCache[threadId] }
+        if (_activeThreadId.value != threadId && cachedEntry == null) {
             _isMessagesLoaded.value = false
             _hasOlderMessages.value = false
         }
         val isSearchJump = messageId != null || !highlightQuery.isNullOrBlank()
-        // Open with fast 32-message slice so slide-in animation runs at full 60/120fps, then silently hydrate more after 320ms
-        _messagePageLimit.value = if (isSearchJump) FULL_HISTORY_LIMIT else FAST_OPEN_PAGE_SIZE
+        // Never shrink a cached thread down to 32 (prevents visible 90->32->90 bounce); only use fast 32-item slice on uncached cold opens
+        _messagePageLimit.value = when {
+            isSearchJump -> FULL_HISTORY_LIMIT
+            cachedEntry != null -> cachedEntry.loadedLimit.coerceAtLeast(INITIAL_MESSAGE_PAGE_SIZE)
+            else -> FAST_OPEN_PAGE_SIZE
+        }
         _activeThreadId.value = threadId
         com.example.sms.ActiveChatTracker.activeThreadId = threadId
         _screenStack.value = listOf(
@@ -506,7 +526,7 @@ class MessagesViewModel(
             )
         )
         hapticManager.tapLight()
-        if (!isSearchJump) {
+        if (!isSearchJump && cachedEntry == null) {
             _postOpenHydrationJob.value = viewModelScope.launch {
                 delay(320)
                 if (_activeThreadId.value == threadId && _messagePageLimit.value < INITIAL_MESSAGE_PAGE_SIZE) {
@@ -514,10 +534,16 @@ class MessagesViewModel(
                 }
             }
         }
+        val hadUnread = (conversations.value.firstOrNull { it.threadId == threadId }?.unreadCount ?: 0) > 0
         viewModelScope.launch(Dispatchers.IO) {
-            smsRepo.markThreadRead(threadId, true)
+            if (hadUnread) {
+                smsRepo.markThreadRead(threadId, true)
+                delay(380)
+                _refreshTick.value += 1
+            } else {
+                smsRepo.markThreadRead(threadId, true)
+            }
             SmsNotificationHelper.cancelNotification(context, threadId)
-            _refreshTick.value += 1
         }
     }
 

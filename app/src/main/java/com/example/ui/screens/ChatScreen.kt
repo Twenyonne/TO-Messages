@@ -38,6 +38,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -124,6 +125,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
@@ -131,6 +133,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -138,10 +141,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp as colorLerp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -171,6 +178,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import com.example.data.BubbleStyle
 import com.example.data.IncomingBubbleStyle
@@ -198,6 +206,7 @@ import com.example.ui.components.resolveOutgoingAccent
 import com.example.ui.components.resolveOutgoingBrush
 import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalIosColors
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -277,6 +286,9 @@ fun ChatScreen(
     var prevMsgCount by remember(threadId) { mutableIntStateOf(0) }
     var reactionEffectEmoji by remember(threadId) { mutableStateOf<String?>(null) }
     var reactionEffectNonce by remember(threadId) { mutableIntStateOf(0) }
+    var reactionEffectOrigin by remember(threadId) { mutableStateOf<Offset?>(null) }
+    var rootTopLeftInRoot by remember(threadId) { mutableStateOf(Offset.Zero) }
+    val bubbleCenters = remember(threadId) { HashMap<Long, Offset>() }
     var lastLocalReactionKey by remember(threadId) { mutableStateOf<Pair<Long, String>?>(null) }
 
     val contactPickerLauncher = rememberLauncherForActivityResult(
@@ -384,14 +396,18 @@ fun ChatScreen(
                 pulseTargetId = changedEntry.key
                 pulseNonce += 1
                 val reactedPair = changedEntry.key to (changedEntry.value ?: "")
-                if (lastLocalReactionKey == reactedPair) {
+                val isLocalEcho = lastLocalReactionKey == reactedPair
+                if (isLocalEcho) {
                     lastLocalReactionKey = null
-                } else {
-                    reactionEffectEmoji = changedEntry.value
-                    reactionEffectNonce += 1
                 }
                 if (!isCurrentlyVisible) {
                     listState.animateScrollToItem(revIdx)
+                    delay(48)
+                }
+                if (!isLocalEcho) {
+                    reactionEffectOrigin = bubbleCenters[changedEntry.key]
+                    reactionEffectEmoji = changedEntry.value
+                    reactionEffectNonce += 1
                 }
             }
         }
@@ -564,7 +580,13 @@ fun ChatScreen(
     var lastNewestMessageId by remember(threadId) { mutableStateOf<Long?>(null) }
     LaunchedEffect(threadId, messages.lastOrNull()?.id) {
         val newestId = messages.lastOrNull()?.id
-        if (newestId != null && lastNewestMessageId != null && newestId != lastNewestMessageId && !isSearchActive) {
+        if (
+            newestId != null &&
+            lastNewestMessageId != null &&
+            newestId != lastNewestMessageId &&
+            !isSearchActive &&
+            listState.firstVisibleItemIndex <= 4
+        ) {
             listState.animateScrollToItem(0)
         }
         lastNewestMessageId = newestId
@@ -620,6 +642,7 @@ fun ChatScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.background)
+            .onGloballyPositioned { rootTopLeftInRoot = it.positionInRoot() }
             .offset { IntOffset(slamShake.value.roundToInt(), 0) },
     ) {
         Box(
@@ -744,7 +767,7 @@ fun ChatScreen(
                                 showDateSeparator ||
                                 (msg.timestamp - prev.timestamp) > 5 * 60_000L
 
-                            Column(modifier = if (liteBlurEnabled) Modifier else Modifier.animateItem()) {
+                            Column {
                                 if (showDateSeparator) {
                                     Column(
                                         modifier = Modifier
@@ -828,6 +851,9 @@ fun ChatScreen(
                                         showTechnicalErrorDetails = false
                                         failedMessageForSheet = msg
                                     },
+                                    onPositionedCenter = { centerInRoot ->
+                                        bubbleCenters[msg.id] = centerInRoot - rootTopLeftInRoot
+                                    },
                                 )
                             }
                         }
@@ -864,6 +890,7 @@ fun ChatScreen(
                         ChatGlassScrollbar(
                             listState = listState,
                             accentColor = sendAccent,
+                            getMessageTimestamp = { revIdx -> reversedMessages.getOrNull(revIdx)?.timestamp },
                             modifier = Modifier
                                 .align(AbsoluteAlignment.TopRight)
                                 .padding(
@@ -1573,7 +1600,20 @@ fun ChatScreen(
             if (target != null) {
                 var isExpanded by remember(target.id) { mutableStateOf(false) }
                 var isOverflowing by remember(target.id) { mutableStateOf(false) }
-                var showMoreReactions by remember(target.id) { mutableStateOf(false) }
+                var isMoreExpanded by remember(target.id) { mutableStateOf(false) }
+                var dragExpandFraction by remember(target.id) { mutableFloatStateOf(0f) }
+                var isDraggingExpand by remember(target.id) { mutableStateOf(false) }
+                val expandFraction by animateFloatAsState(
+                    targetValue = if (isDraggingExpand) dragExpandFraction else if (isMoreExpanded) 1f else 0f,
+                    animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+                    label = "reaction_tray_expand",
+                )
+                val trayCornerDp by animateDpAsState(
+                    targetValue = if (expandFraction > 0.14f) 22.dp else 28.dp,
+                    animationSpec = spring(dampingRatio = 0.80f),
+                    label = "reaction_tray_corner",
+                )
+                val dragThresholdPx = with(density) { 108.dp.toPx() }.coerceAtLeast(1f)
                 val previewFormatted = remember(target.body) { buildFormattedBubbleText(target.body) }
                 val previewScroll = rememberScrollState()
                 val tailPadStart = if (!target.isOutgoing) 18.dp else 13.dp
@@ -1583,6 +1623,7 @@ fun ChatScreen(
                     val isRemoving = target.reactionEmoji == emoji
                     if (!isRemoving) {
                         lastLocalReactionKey = target.id to emoji
+                        reactionEffectOrigin = bubbleCenters[target.id]
                         reactionEffectEmoji = emoji
                         reactionEffectNonce += 1
                     }
@@ -1607,99 +1648,147 @@ fun ChatScreen(
                         modifier = Modifier
                             .windowInsetsPadding(WindowInsets.statusBars)
                             .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 16.dp)
-                            .widthIn(max = 356.dp),
+                            .padding(horizontal = 10.dp, vertical = 16.dp)
+                            .widthIn(max = 388.dp),
                         horizontalAlignment = if (target.isOutgoing) Alignment.End else Alignment.Start,
                     ) {
-                        // Tapback Emoji Pill + More Reactions Toggle
+                        // Unified Telegram-style Reaction Pill -> Morphing Emoji Grid (tap More OR drag toward More / down!)
+                        val trayShape = RoundedCornerShape(trayCornerDp)
                         Surface(
                             modifier = Modifier
-                                .shadow(12.dp, CircleShape)
-                                .animateEnterExit(enter = scaleIn(spring(dampingRatio = 0.62f))),
-                            shape = CircleShape,
+                                .fillMaxWidth()
+                                .shadow(14.dp, trayShape)
+                                .animateEnterExit(enter = scaleIn(spring(dampingRatio = 0.65f))),
+                            shape = trayShape,
                             color = colors.tapbackPillBg,
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                TapbackEmojis.forEach { emoji ->
-                                    val isActive = target.reactionEmoji == emoji
-                                    Box(
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .size(38.dp)
-                                            .clip(CircleShape)
-                                            .background(if (isActive) sendAccent else Color.Transparent)
-                                            .clickable { handleSelectReaction(emoji) }
-                                            .testTag("tapback_$emoji"),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(text = emoji, fontSize = 21.sp)
-                                    }
-                                }
-                                Box(
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
                                     modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (showMoreReactions) sendAccent
-                                            else if (colors.isDark) Color.White.copy(alpha = 0.12f)
-                                            else colors.searchFieldBg
-                                        )
-                                        .clickable { showMoreReactions = !showMoreReactions }
-                                        .testTag("tapback_more_button"),
-                                    contentAlignment = Alignment.Center,
+                                        .fillMaxWidth()
+                                        .pointerInput(target.id, layoutDirection) {
+                                            detectDragGestures(
+                                                onDragStart = {
+                                                    dragExpandFraction = expandFraction
+                                                    isDraggingExpand = true
+                                                },
+                                                onDragEnd = {
+                                                    isMoreExpanded = dragExpandFraction >= 0.30f
+                                                    isDraggingExpand = false
+                                                },
+                                                onDragCancel = {
+                                                    isMoreExpanded = dragExpandFraction >= 0.30f
+                                                    isDraggingExpand = false
+                                                },
+                                                onDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    // Pulling toward More button (left in LTR, right in RTL) or downward opens; reverse collapses
+                                                    val towardMoreX = if (layoutDirection == LayoutDirection.Rtl) dragAmount.x else -dragAmount.x
+                                                    val combinedDelta = if (abs(dragAmount.y) >= abs(dragAmount.x)) {
+                                                        dragAmount.y
+                                                    } else {
+                                                        towardMoreX
+                                                    }
+                                                    dragExpandFraction = (dragExpandFraction + combinedDelta / dragThresholdPx)
+                                                        .coerceIn(0f, 1f)
+                                                },
+                                            )
+                                        }
+                                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Icon(
-                                        imageVector = if (showMoreReactions) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                                        contentDescription = strings.moreReactions,
-                                        tint = if (showMoreReactions) Color.White else colors.secondaryLabel,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
-                            }
-                        }
-
-                        // Expandable full Telegram-style emoji tray
-                        AnimatedVisibility(
-                            visible = showMoreReactions,
-                            enter = fadeIn(tween(140)) + scaleIn(initialScale = 0.92f, animationSpec = spring(dampingRatio = 0.78f)),
-                            exit = fadeOut(tween(100)) + scaleOut(targetScale = 0.94f),
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(22.dp),
-                                color = colors.tapbackPillBg,
-                                modifier = Modifier
-                                    .padding(top = 8.dp)
-                                    .widthIn(max = 340.dp)
-                                    .shadow(14.dp, RoundedCornerShape(22.dp)),
-                            ) {
-                                FlowRow(
-                                    modifier = Modifier
-                                        .heightIn(max = 220.dp)
-                                        .verticalScroll(rememberScrollState())
-                                        .padding(horizontal = 10.dp, vertical = 10.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    AllReactionEmojis.forEach { emoji ->
+                                    TapbackEmojis.forEach { emoji ->
                                         val isActive = target.reactionEmoji == emoji
                                         Box(
                                             modifier = Modifier
-                                                .minimumInteractiveComponentSize()
-                                                .size(40.dp)
-                                                .clip(CircleShape)
-                                                .background(if (isActive) sendAccent else Color.Transparent)
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
                                                 .clickable { handleSelectReaction(emoji) }
-                                                .testTag("tapback_all_$emoji"),
+                                                .testTag("tapback_$emoji"),
                                             contentAlignment = Alignment.Center,
                                         ) {
-                                            Text(text = emoji, fontSize = 22.sp)
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(36.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (isActive) sendAccent else Color.Transparent),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(text = emoji, fontSize = 21.sp)
+                                            }
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .clickable { isMoreExpanded = !isMoreExpanded }
+                                            .testTag("tapback_more_button"),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (isMoreExpanded || expandFraction > 0.3f) sendAccent
+                                                    else if (colors.isDark) Color.White.copy(alpha = 0.12f)
+                                                    else colors.searchFieldBg
+                                                ),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                                contentDescription = strings.moreReactions,
+                                                tint = if (isMoreExpanded || expandFraction > 0.3f) Color.White else colors.secondaryLabel,
+                                                modifier = Modifier
+                                                    .size(20.dp)
+                                                    .rotate(180f * expandFraction),
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (expandFraction > 0.01f) {
+                                    HorizontalDivider(
+                                        color = colors.separator.copy(alpha = 0.25f * expandFraction),
+                                        thickness = 0.5.dp,
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(max = lerp(0.dp, 224.dp, expandFraction))
+                                            .graphicsLayer {
+                                                alpha = expandFraction.coerceIn(0f, 1f)
+                                                val s = 0.90f + 0.10f * expandFraction
+                                                scaleX = s
+                                                scaleY = s
+                                            },
+                                    ) {
+                                        FlowRow(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .verticalScroll(rememberScrollState())
+                                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        ) {
+                                            AllReactionEmojis.forEach { emoji ->
+                                                val isActive = target.reactionEmoji == emoji
+                                                Box(
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .size(40.dp)
+                                                        .clip(CircleShape)
+                                                        .background(if (isActive) sendAccent else Color.Transparent)
+                                                        .clickable { handleSelectReaction(emoji) }
+                                                        .testTag("tapback_all_$emoji"),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Text(text = emoji, fontSize = 22.sp)
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1819,10 +1908,11 @@ fun ChatScreen(
             SendEffectOverlay(effect = activeEffect)
         }
 
-        // Fullscreen Telegram-style emoji burst reaction animation
+        // Fullscreen Telegram-style emoji burst reaction animation originating from target bubble
         ReactionEffectOverlay(
             emoji = reactionEffectEmoji,
             nonce = reactionEffectNonce,
+            origin = reactionEffectOrigin,
             liteMode = liteBlurEnabled,
         )
     }
@@ -2426,6 +2516,7 @@ private fun MessageBubbleRow(
     onLongPress: () -> Unit,
     onReplySwipe: () -> Unit,
     onFailedTap: () -> Unit,
+    onPositionedCenter: ((Offset) -> Unit)? = null,
 ) {
     val colors = LocalIosColors.current
     val strings = LocalAppStrings.current
@@ -2435,23 +2526,28 @@ private fun MessageBubbleRow(
         IosBubbleShape(isOutgoing = message.isOutgoing, showTail = showTail)
     }
 
-    // Telegram-style zoom + soft luminous glow pulse when jumping to a reply or receiving a reaction
+    // Telegram-style zoom + animated RGB aura glow pulse when jumping to a reply or receiving a reaction
     val pulseScale = remember(message.id) { Animatable(1f) }
     val pulseGlow = remember(message.id) { Animatable(0f) }
+    val pulseHue = remember(message.id) { Animatable(0f) }
     LaunchedEffect(highlightPulseNonce) {
         if (highlightPulseNonce > 0) {
             launch {
                 pulseScale.snapTo(1f)
-                pulseScale.animateTo(1.055f, tween(130))
+                pulseScale.animateTo(1.06f, tween(130))
                 pulseScale.animateTo(
                     targetValue = 1f,
                     animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow),
                 )
             }
             launch {
+                pulseHue.snapTo(0f)
+                pulseHue.animateTo(360f, tween(960))
+            }
+            launch {
                 pulseGlow.snapTo(0f)
                 pulseGlow.animateTo(1f, tween(160))
-                delay(240)
+                delay(260)
                 pulseGlow.animateTo(0f, tween(520))
             }
         }
@@ -2568,28 +2664,60 @@ private fun MessageBubbleRow(
                     }
                     val textColor = (if (message.isOutgoing) Color.White else incomingBubbleText).copy(alpha = contentAlpha)
                     val linkColor = if (message.isOutgoing) Color.White else colors.accentBlue
-                    val glowTint = if (message.isOutgoing) Color.White else colors.accentBlue
+                    val rgbSpectrum = remember {
+                        listOf(
+                            Color(0xFFFF2D55),
+                            Color(0xFFFF9500),
+                            Color(0xFFFFCC00),
+                            Color(0xFF34C759),
+                            Color(0xFF00C7BE),
+                            Color(0xFF007AFF),
+                            Color(0xFFAF52DE),
+                        )
+                    }
 
                     Box(
                         modifier = Modifier
+                            .let {
+                                if (onPositionedCenter != null) {
+                                    it.onGloballyPositioned { coords ->
+                                        val pos = coords.positionInRoot()
+                                        onPositionedCenter(
+                                            Offset(
+                                                x = pos.x + coords.size.width / 2f,
+                                                y = pos.y + coords.size.height / 2f,
+                                            )
+                                        )
+                                    }
+                                } else it
+                            }
                             .clip(bubbleShape)
                             .let {
                                 if (message.isOutgoing) it.background(outgoingBrush)
                                 else it.background(incomingBubbleBg)
                             }
                             .let {
-                                if (pulseGlow.value > 0.01f) {
+                                val glowStrength = pulseGlow.value
+                                if (glowStrength > 0.01f) {
+                                    val phase = (pulseHue.value / 360f) * rgbSpectrum.size
+                                    val baseIdx = phase.toInt()
+                                    val frac = phase - baseIdx
+                                    val animatedBorderColors = List(rgbSpectrum.size + 1) { step ->
+                                        val c0 = rgbSpectrum[(baseIdx + step) % rgbSpectrum.size]
+                                        val c1 = rgbSpectrum[(baseIdx + step + 1) % rgbSpectrum.size]
+                                        colorLerp(c0, c1, frac).copy(alpha = (0.90f * glowStrength).coerceIn(0f, 1f))
+                                    }
+                                    val rgbWashColors = List(rgbSpectrum.size + 1) { step ->
+                                        val c0 = rgbSpectrum[(baseIdx + step) % rgbSpectrum.size]
+                                        val c1 = rgbSpectrum[(baseIdx + step + 1) % rgbSpectrum.size]
+                                        colorLerp(c0, c1, frac).copy(alpha = (0.24f * glowStrength).coerceIn(0f, 1f))
+                                    }
                                     it.drawWithContent {
                                         drawContent()
-                                        drawRect(glowTint.copy(alpha = 0.22f * pulseGlow.value))
-                                    }
-                                } else it
-                            }
-                            .let {
-                                if (pulseGlow.value > 0.01f) {
-                                    it.border(
-                                        width = 2.dp,
-                                        color = glowTint.copy(alpha = 0.68f * pulseGlow.value),
+                                        drawRect(brush = Brush.sweepGradient(rgbWashColors))
+                                    }.border(
+                                        width = 2.4.dp,
+                                        brush = Brush.sweepGradient(animatedBorderColors),
                                         shape = bubbleShape,
                                     )
                                 } else it
@@ -3199,105 +3327,209 @@ private fun fetchBestLocationLink(context: Context, onResult: (String?) -> Unit)
 private fun ChatGlassScrollbar(
     listState: LazyListState,
     accentColor: Color,
+    getMessageTimestamp: (Int) -> Long? = { null },
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalIosColors.current
+    val strings = LocalAppStrings.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
 
     var isDragging by remember { mutableStateOf(false) }
     var visible by remember { mutableStateOf(false) }
+    var dragThumbTopPx by remember { mutableFloatStateOf(0f) }
+    var activeScrollJob by remember { mutableStateOf<Job?>(null) }
 
     val isScrolling = listState.isScrollInProgress
     LaunchedEffect(isScrolling, isDragging) {
         if (isScrolling || isDragging) {
             visible = true
         } else {
-            delay(1050)
+            delay(1150)
             visible = false
         }
     }
 
     val scrollbarAlpha by animateFloatAsState(
-        targetValue = if (visible) 1f else 0f,
-        animationSpec = tween(durationMillis = if (visible) 140 else 320),
+        targetValue = if (visible || isDragging) 1f else 0f,
+        animationSpec = tween(durationMillis = if (visible || isDragging) 130 else 320),
         label = "chat_scrollbar_alpha",
     )
     val thumbWidth by animateDpAsState(
-        targetValue = if (isDragging) 6.5.dp else 4.dp,
+        targetValue = if (isDragging) 7.dp else 4.dp,
         animationSpec = spring(dampingRatio = 0.78f),
         label = "chat_scrollbar_width",
     )
 
     val layoutInfo = listState.layoutInfo
     val totalItems = layoutInfo.totalItemsCount
-    val visibleCount = layoutInfo.visibleItemsInfo.size
-    if (totalItems <= visibleCount || visibleCount == 0) return
+    val liveVisibleCount = layoutInfo.visibleItemsInfo.size
+    if (totalItems <= liveVisibleCount || liveVisibleCount == 0) return
 
-    val maxFirstIndex = (totalItems - visibleCount).coerceAtLeast(1)
+    // Lock visible item count while dragging so differing message heights never oscillate scroll targets
+    var lockedVisibleCount by remember { mutableIntStateOf(liveVisibleCount) }
+    if (!isDragging) {
+        lockedVisibleCount = liveVisibleCount
+    }
+    val stableVisibleCount = if (isDragging) lockedVisibleCount else liveVisibleCount
+    val maxScrollIndex = (totalItems - stableVisibleCount).coerceAtLeast(1)
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxHeight()
-            .width(22.dp)
-            .graphicsLayer { alpha = scrollbarAlpha },
+            .width(if (visible || isDragging) 160.dp else 18.dp),
     ) {
         val trackHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
-        val minThumbPx = with(density) { 30.dp.toPx() }
-        val maxThumbPx = (trackHeightPx * 0.42f).coerceAtLeast(minThumbPx)
-        val thumbHeightPx = ((visibleCount.toFloat() / totalItems.toFloat()) * trackHeightPx)
+        val minThumbPx = with(density) { 32.dp.toPx() }
+        val maxThumbPx = (trackHeightPx * 0.38f).coerceAtLeast(minThumbPx)
+        val thumbHeightPx = ((stableVisibleCount.toFloat() / totalItems.toFloat()) * trackHeightPx)
             .coerceIn(minThumbPx, maxThumbPx)
         val availableRangePx = (trackHeightPx - thumbHeightPx).coerceAtLeast(1f)
 
-        val progressFromBottom = (listState.firstVisibleItemIndex.toFloat() / maxFirstIndex.toFloat()).coerceIn(0f, 1f)
-        val thumbTopFraction = 1f - progressFromBottom
-        val thumbOffsetPx = (thumbTopFraction * availableRangePx).roundToInt()
+        val liveFractionFromBottom = when {
+            !listState.canScrollBackward -> 0f
+            !listState.canScrollForward -> 1f
+            else -> {
+                val firstInfo = layoutInfo.visibleItemsInfo.firstOrNull()
+                val subFraction = if (firstInfo != null && firstInfo.size > 0) {
+                    (-firstInfo.offset.toFloat() / firstInfo.size.toFloat()).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+                ((listState.firstVisibleItemIndex.toFloat() + subFraction) / maxScrollIndex.toFloat())
+                    .coerceIn(0f, 1f)
+            }
+        }
+        val liveThumbTopPx = (1f - liveFractionFromBottom) * availableRangePx
+        val thumbOffsetPx = if (isDragging) {
+            dragThumbTopPx.coerceIn(0f, availableRangePx).roundToInt()
+        } else {
+            liveThumbTopPx.roundToInt()
+        }
+
+        val currentAvailableRangePx by rememberUpdatedState(availableRangePx)
+        val currentThumbHeightPx by rememberUpdatedState(thumbHeightPx)
+        val currentLiveThumbTopPx by rememberUpdatedState(liveThumbTopPx)
+        val currentTotalItems by rememberUpdatedState(totalItems)
+        val currentMaxScrollIndex by rememberUpdatedState(maxScrollIndex)
+        val currentCanInteract by rememberUpdatedState(visible || isDragging)
+
+        fun scrollListForThumbTop(topPx: Float) {
+            val range = currentAvailableRangePx.coerceAtLeast(1f)
+            val fracFromBottom = 1f - (topPx / range).coerceIn(0f, 1f)
+            val lastIdx = (currentTotalItems - 1).coerceAtLeast(0)
+            val targetIdx = when {
+                fracFromBottom >= 0.992f -> lastIdx
+                fracFromBottom <= 0.008f -> 0
+                else -> (fracFromBottom * currentMaxScrollIndex).roundToInt().coerceIn(0, lastIdx)
+            }
+            activeScrollJob?.cancel()
+            activeScrollJob = scope.launch {
+                listState.scrollToItem(targetIdx)
+            }
+        }
 
         val thumbColor = when {
-            isDragging -> accentColor.copy(alpha = 0.92f)
-            colors.isDark -> Color.White.copy(alpha = 0.36f)
-            else -> Color.Black.copy(alpha = 0.28f)
+            isDragging -> accentColor.copy(alpha = 0.95f)
+            colors.isDark -> Color.White.copy(alpha = 0.40f)
+            else -> Color.Black.copy(alpha = 0.30f)
+        }
+
+        val centerVisibleRevIdx by remember {
+            derivedStateOf {
+                val info = listState.layoutInfo.visibleItemsInfo
+                if (info.isEmpty()) listState.firstVisibleItemIndex
+                else info[info.size / 2].index
+            }
+        }
+        val dragTimestamp = if (isDragging) getMessageTimestamp(centerVisibleRevIdx) else null
+        val dragDateLabel = remember(dragTimestamp, strings) {
+            dragTimestamp?.let { formatChatHeaderDate(it, strings) }
         }
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(totalItems, availableRangePx) {
-                    var dragTopPx = 0f
-                    detectVerticalDragGestures(
-                        onDragStart = { startOffset ->
-                            isDragging = true
-                            dragTopPx = (startOffset.y - thumbHeightPx / 2f).coerceIn(0f, availableRangePx)
-                            val frac = 1f - (dragTopPx / availableRangePx).coerceIn(0f, 1f)
-                            val targetIdx = (frac * maxFirstIndex).roundToInt().coerceIn(0, maxFirstIndex)
-                            scope.launch { listState.scrollToItem(targetIdx) }
-                        },
-                        onDragEnd = { isDragging = false },
-                        onDragCancel = { isDragging = false },
-                        onVerticalDrag = { change, dragAmount ->
-                            change.consume()
-                            dragTopPx = (dragTopPx + dragAmount).coerceIn(0f, availableRangePx)
-                            val frac = 1f - (dragTopPx / availableRangePx).coerceIn(0f, 1f)
-                            val targetIdx = (frac * maxFirstIndex).roundToInt().coerceIn(0, maxFirstIndex)
-                            scope.launch { listState.scrollToItem(targetIdx) }
-                        },
-                    )
-                },
+                .graphicsLayer { alpha = scrollbarAlpha },
         ) {
+            // Floating frosted date pill beside the thumb while actively dragging
+            if (isDragging && !dragDateLabel.isNullOrBlank()) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (colors.isDark) Color(0xFF28282E).copy(alpha = 0.92f) else Color.White.copy(alpha = 0.94f),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset {
+                            IntOffset(
+                                x = with(density) { -30.dp.roundToPx() },
+                                y = (thumbOffsetPx + ((thumbHeightPx - with(density) { 26.dp.toPx() }) / 2f))
+                                    .roundToInt()
+                                    .coerceIn(0, (trackHeightPx - with(density) { 28.dp.toPx() }).roundToInt().coerceAtLeast(0)),
+                            )
+                        }
+                        .border(
+                            width = 0.6.dp,
+                            color = if (colors.isDark) Color.White.copy(alpha = 0.16f) else colors.separator.copy(alpha = 0.38f),
+                            shape = CircleShape,
+                        ),
+                ) {
+                    Text(
+                        text = dragDateLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.label,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+            }
+
+            // Dedicated 42.dp right-edge drag handle strip (never restarts mid-drag!)
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .offset { IntOffset(0, thumbOffsetPx) }
-                    .width(thumbWidth)
-                    .height(with(density) { thumbHeightPx.toDp() })
-                    .clip(CircleShape)
-                    .background(thumbColor)
-                    .border(
-                        width = 0.5.dp,
-                        color = if (colors.isDark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.45f),
-                        shape = CircleShape,
-                    ),
-            )
+                    .fillMaxHeight()
+                    .width(if (currentCanInteract) 42.dp else 0.dp)
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures(
+                            onDragStart = { startOffset ->
+                                if (!currentCanInteract) return@detectVerticalDragGestures
+                                isDragging = true
+                                val initialTop = (startOffset.y - currentThumbHeightPx / 2f)
+                                    .coerceIn(0f, currentAvailableRangePx)
+                                dragThumbTopPx = initialTop
+                                scrollListForThumbTop(initialTop)
+                            },
+                            onDragEnd = { isDragging = false },
+                            onDragCancel = { isDragging = false },
+                            onVerticalDrag = { change, dragAmount ->
+                                if (!isDragging) {
+                                    dragThumbTopPx = currentLiveThumbTopPx
+                                    isDragging = true
+                                }
+                                change.consume()
+                                val nextTop = (dragThumbTopPx + dragAmount).coerceIn(0f, currentAvailableRangePx)
+                                dragThumbTopPx = nextTop
+                                scrollListForThumbTop(nextTop)
+                            },
+                        )
+                    },
+            ) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset { IntOffset(0, thumbOffsetPx) }
+                        .width(thumbWidth)
+                        .height(with(density) { thumbHeightPx.toDp() })
+                        .clip(CircleShape)
+                        .background(thumbColor)
+                        .border(
+                            width = 0.5.dp,
+                            color = if (colors.isDark) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.48f),
+                            shape = CircleShape,
+                        ),
+                )
+            }
         }
     }
 }
