@@ -18,8 +18,8 @@ sealed class UpdateCheckResult {
 }
 
 object UpdateChecker {
-    private const val REPO_API_URL = "https://api.github.com/repos/osvald21/TO-Messages/releases/latest"
-    const val RELEASES_PAGE_URL = "https://github.com/osvald21/TO-Messages/releases/latest"
+    private const val REPO_API_URL = "https://api.github.com/repos/Twenyonne/TO-Messages/releases/latest"
+    const val RELEASES_PAGE_URL = "https://github.com/Twenyonne/TO-Messages/releases/latest"
 
     suspend fun checkLatest(currentVersion: String): UpdateCheckResult = withContext(Dispatchers.IO) {
         var conn: HttpURLConnection? = null
