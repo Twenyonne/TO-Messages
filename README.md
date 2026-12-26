@@ -85,7 +85,7 @@
 
 ## Releases & Updates
 
-Pre-built signed APKs are published automatically in [**GitHub Releases**](https://github.com/osvald21/TO-Messages/releases) whenever a version tag (`v*`, e.g. `v1.5.0`) is pushed.
+Pre-built signed APKs are published automatically in [**GitHub Releases**](https://github.com/osvald21/TO-Messages/releases) on pushes to `main`/`master` (using `versionName` from `app/build.gradle.kts`, e.g. `v1.5.0`) or whenever a version tag (`v*`) is pushed.
 
 Inside the app, you can also open **Settings → Check for Updates** to compare your installed version against the latest GitHub release tag.
 
@@ -106,13 +106,7 @@ The workflow at `.github/workflows/android-build.yml`:
    - `STORE_PASSWORD`
    - `KEY_PASSWORD`
 3. Verifies the APK signature via `apksigner` and uploads the build artifact.
-4. When triggered by a version tag (`v*`) or manually with a release tag, automatically publishes a **GitHub Release** with the signed `TO-Messages-<tag>.apk` attached.
-
-To publish a new release from git:
-```bash
-git tag v1.5.0
-git push origin v1.5.0
-```
+4. Automatically creates or updates the **GitHub Release** (`v<versionName>` or the pushed tag) with the signed `TO-Messages-<tag>.apk` attached.
 
 ---
 
