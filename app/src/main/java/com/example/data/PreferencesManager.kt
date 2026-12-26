@@ -25,9 +25,10 @@ data class AppPreferences(
     val bubbleStyle: BubbleStyle = BubbleStyle.SMS_GREEN,
     val soundsEnabled: Boolean = true,
     val hapticsEnabled: Boolean = true,
-    val receiveChime: ReceiveChime = ReceiveChime.TRI_TONE,
+    val receiveChime: ReceiveChime = ReceiveChime.CRYSTAL_NOTE,
     val customSendSoundUri: String? = null,
     val customReceiveSoundUri: String? = null,
+    val deliveryReportsEnabled: Boolean = false,
 )
 
 class PreferencesManager(context: Context) {
@@ -41,16 +42,17 @@ class PreferencesManager(context: Context) {
         val langCode = prefs.getString(KEY_LANGUAGE, AppLanguage.ENGLISH.code)
         val themeStr = prefs.getString(KEY_THEME, AppThemeMode.SYSTEM.name)
         val bubbleStr = prefs.getString(KEY_BUBBLE_STYLE, BubbleStyle.SMS_GREEN.key)
-        val chimeStr = prefs.getString(KEY_RECEIVE_CHIME, ReceiveChime.TRI_TONE.key)
+        val chimeStr = prefs.getString(KEY_RECEIVE_CHIME, ReceiveChime.CRYSTAL_NOTE.key)
         return AppPreferences(
             language = AppLanguage.entries.firstOrNull { it.code == langCode } ?: AppLanguage.ENGLISH,
             themeMode = AppThemeMode.entries.firstOrNull { it.name == themeStr } ?: AppThemeMode.SYSTEM,
             bubbleStyle = BubbleStyle.entries.firstOrNull { it.key == bubbleStr } ?: BubbleStyle.SMS_GREEN,
             soundsEnabled = prefs.getBoolean(KEY_SOUNDS_ENABLED, true),
             hapticsEnabled = prefs.getBoolean(KEY_HAPTICS_ENABLED, true),
-            receiveChime = ReceiveChime.entries.firstOrNull { it.key == chimeStr } ?: ReceiveChime.TRI_TONE,
+            receiveChime = ReceiveChime.entries.firstOrNull { it.key == chimeStr } ?: ReceiveChime.CRYSTAL_NOTE,
             customSendSoundUri = prefs.getString(KEY_CUSTOM_SEND_URI, null)?.takeIf { it.isNotBlank() },
             customReceiveSoundUri = prefs.getString(KEY_CUSTOM_RECEIVE_URI, null)?.takeIf { it.isNotBlank() },
+            deliveryReportsEnabled = prefs.getBoolean(KEY_DELIVERY_REPORTS, false),
         )
     }
 
@@ -71,6 +73,7 @@ class PreferencesManager(context: Context) {
     fun setCustomReceiveSoundUri(uri: String?) = update {
         if (uri.isNullOrBlank()) remove(KEY_CUSTOM_RECEIVE_URI) else putString(KEY_CUSTOM_RECEIVE_URI, uri)
     }
+    fun setDeliveryReportsEnabled(enabled: Boolean) = update { putBoolean(KEY_DELIVERY_REPORTS, enabled) }
     fun resetCustomSounds() = update {
         remove(KEY_CUSTOM_SEND_URI)
         remove(KEY_CUSTOM_RECEIVE_URI)
@@ -86,5 +89,6 @@ class PreferencesManager(context: Context) {
         private const val KEY_RECEIVE_CHIME = "receive_chime"
         private const val KEY_CUSTOM_SEND_URI = "custom_send_uri"
         private const val KEY_CUSTOM_RECEIVE_URI = "custom_receive_uri"
+        private const val KEY_DELIVERY_REPORTS = "delivery_reports_enabled"
     }
 }

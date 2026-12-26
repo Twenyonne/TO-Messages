@@ -1073,15 +1073,23 @@ private fun MessageBubbleRow(
         if (message.status == MessageDeliveryStatus.FAILED) {
             val resCode = message.errorCode and 0xFF
             val modemErr = (message.errorCode ushr 8) and 0xFFFF
+            val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
             val reasonText = when (resCode) {
-                android.telephony.SmsManager.RESULT_ERROR_RADIO_OFF -> "Radio off"
-                android.telephony.SmsManager.RESULT_ERROR_NO_SERVICE -> "No service"
-                android.telephony.SmsManager.RESULT_ERROR_NULL_PDU -> "Null PDU"
-                android.telephony.SmsManager.RESULT_ERROR_LIMIT_EXCEEDED -> "Limit exceeded"
+                android.telephony.SmsManager.RESULT_ERROR_RADIO_OFF -> if (isRtl) "آنتن خاموش" else "Radio off"
+                android.telephony.SmsManager.RESULT_ERROR_NO_SERVICE -> if (isRtl) "بدون سرویس" else "No service"
+                android.telephony.SmsManager.RESULT_ERROR_NULL_PDU -> if (isRtl) "خطای PDU" else "Null PDU"
+                android.telephony.SmsManager.RESULT_ERROR_LIMIT_EXCEEDED -> if (isRtl) "محدودیت ارسال" else "Limit exceeded"
                 android.telephony.SmsManager.RESULT_ERROR_SHORT_CODE_NOT_ALLOWED,
-                android.telephony.SmsManager.RESULT_ERROR_SHORT_CODE_NEVER_ALLOWED -> "Short code blocked"
+                android.telephony.SmsManager.RESULT_ERROR_SHORT_CODE_NEVER_ALLOWED -> if (isRtl) "سرشماره مسدود" else "Short code blocked"
+                101 -> if (isRtl) "خطای شبکه (101)" else "Network error (101)"
+                106 -> if (isRtl) "خطای سیستم (106)" else "System error (106)"
+                107 -> if (isRtl) "خطای مودم (107)" else "Modem error (107)"
+                108 -> if (isRtl) "رد شده توسط اپراتور (108)" else "Carrier rejected (108)"
+                109 -> if (isRtl) "خطای مرکز پیامک (109)" else "Invalid SMSC (109)"
+                110 -> if (isRtl) "مجاز نیست (110)" else "Not allowed (110)"
+                111 -> if (isRtl) "خطای مودم/اپراتور (111)" else "Modem/carrier error (111)"
                 android.telephony.SmsManager.RESULT_ERROR_GENERIC_FAILURE ->
-                    if (modemErr > 0) "Error $modemErr" else "Generic failure"
+                    if (modemErr > 0) "Error $modemErr" else if (isRtl) "خطای عمومی" else "Generic failure"
                 else -> if (resCode > 0) "Code $resCode" else ""
             }
             val failedLabel = if (reasonText.isNotEmpty()) {

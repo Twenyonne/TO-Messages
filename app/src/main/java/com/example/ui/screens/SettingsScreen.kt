@@ -78,6 +78,7 @@ fun SettingsScreen(
     onPreviewSendSound: () -> Unit,
     onPreviewReceiveSound: () -> Unit,
     onResetCustomSounds: () -> Unit,
+    onDeliveryReportsChange: (Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
     BackHandler { onBack() }
@@ -193,6 +194,34 @@ fun SettingsScreen(
                         if (isDefaultSmsApp) {
                             Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.accentGreen)
                         }
+                    }
+                    IosInsetDivider(startPadding = 58.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SettingsBadgeIcon(icon = Icons.Rounded.Check, bg = colors.accentGreen)
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.deliveryReports,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = colors.label,
+                            )
+                            Text(
+                                text = strings.deliveryReportsHint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.secondaryLabel,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        IosSwitch(
+                            checked = preferences.deliveryReportsEnabled,
+                            onCheckedChange = onDeliveryReportsChange,
+                            testTag = "delivery_reports_switch",
+                        )
                     }
                 }
 

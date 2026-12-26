@@ -251,6 +251,7 @@ class MainActivity : ComponentActivity() {
                                 onPreviewSendSound = { vm.soundManager.playSendSound() },
                                 onPreviewReceiveSound = { vm.soundManager.playReceiveSound() },
                                 onResetCustomSounds = vm::resetCustomSounds,
+                                onDeliveryReportsChange = vm::setDeliveryReportsEnabled,
                                 onBack = vm::navigateBack,
                             )
                         }

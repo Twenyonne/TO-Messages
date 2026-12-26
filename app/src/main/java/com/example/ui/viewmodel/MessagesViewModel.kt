@@ -304,6 +304,7 @@ class MessagesViewModel(
                 replyToMessageId = replyToMessageId,
                 replyToPreview = replyToPreview,
                 sendEffect = effect,
+                requestDeliveryReport = preferences.value.deliveryReportsEnabled,
             )
             result.onSuccess { resolvedThreadId ->
                 soundManager.playSendSound()
@@ -448,6 +449,11 @@ class MessagesViewModel(
     fun setCustomReceiveSound(uri: String?) {
         preferencesManager.setCustomReceiveSoundUri(uri)
         if (uri != null) soundManager.playReceiveSound()
+    }
+
+    fun setDeliveryReportsEnabled(enabled: Boolean) {
+        hapticManager.tapLight()
+        preferencesManager.setDeliveryReportsEnabled(enabled)
     }
 
     fun resetCustomSounds() {

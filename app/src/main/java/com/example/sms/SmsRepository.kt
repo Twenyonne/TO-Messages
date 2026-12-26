@@ -384,6 +384,18 @@ class SmsRepository(
         results
     }
 
+    private fun normalizeDigits(input: String): String {
+        val sb = StringBuilder(input.length)
+        for (ch in input) {
+            when (ch) {
+                in '۰'..'۹' -> sb.append('0' + (ch - '۰'))
+                in '٠'..'٩' -> sb.append('0' + (ch - '٠'))
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
+
     suspend fun sendSms(
         address: String,
         body: String,
@@ -391,8 +403,9 @@ class SmsRepository(
         replyToMessageId: Long? = null,
         replyToPreview: String? = null,
         sendEffect: SendEffect = SendEffect.NORMAL,
+        requestDeliveryReport: Boolean = false,
     ): Result<Long> = withContext(Dispatchers.IO) {
-        val rawAddr = address.trim()
+        val rawAddr = normalizeDigits(address.trim())
         // Strip spaces, dashes, parentheses, and invisible Unicode bidi marks on phone numbers.
         val cleanAddress = if (rawAddr.none { it.isLetter() }) {
             rawAddr.replace(Regex("[^0-9+*#]"), "")
@@ -407,10 +420,12 @@ class SmsRepository(
             return@withContext Result.failure(SecurityException("SEND_SMS permission not granted"))
         }
 
+        val resolvedSubId = resolveValidSubId(subId)
+        var messageId = -1L
         try {
             val threadId = getOrCreateThreadId(cleanAddress)
             val now = System.currentTimeMillis()
-            val messageId = insertOutgoingMessage(threadId, cleanAddress, cleanBody, now, subId)
+            messageId = insertOutgoingMessage(threadId, cleanAddress, cleanBody, now, resolvedSubId)
 
             if (messageId > 0L && (replyToMessageId != null || sendEffect != SendEffect.NORMAL)) {
                 metaDao.upsertMessageMeta(
@@ -424,37 +439,39 @@ class SmsRepository(
                 )
             }
 
-            val smsManager = resolveSmsManager(subId)
+            val smsManager = resolveSmsManager(resolvedSubId)
             val parts = smsManager.divideMessage(cleanBody)
             if (parts.isEmpty()) {
+                if (messageId > 0L) {
+                    markMessageStatus(messageId, Telephony.Sms.MESSAGE_TYPE_FAILED, Telephony.Sms.STATUS_FAILED)
+                }
                 return@withContext Result.failure(IllegalArgumentException("Message could not be encoded"))
             }
 
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
             val sentIntents = ArrayList<PendingIntent>(parts.size)
-            val deliveredIntents = ArrayList<PendingIntent>(parts.size)
-            val baseRequestCode = if (messageId > 0L) {
-                (messageId and 0x00FFFFFFL).toInt()
-            } else {
-                (now and 0x00FFFFFFL).toInt()
-            }
+            val deliveredIntents = if (requestDeliveryReport) ArrayList<PendingIntent>(parts.size) else null
+            val uniqueKey = if (messageId > 0L) messageId else now
 
             parts.indices.forEach { index ->
                 val sentIntent = Intent(appContext, SmsActionReceiver::class.java).apply {
                     action = SmsActionReceiver.ACTION_SMS_SENT
+                    data = Uri.parse("tosms://sms/sent/$uniqueKey/$index")
                     putExtra(SmsActionReceiver.EXTRA_MESSAGE_ID, messageId)
+                    putExtra(SmsActionReceiver.EXTRA_SUB_ID, resolvedSubId)
                 }
-                val deliveredIntent = Intent(appContext, SmsActionReceiver::class.java).apply {
-                    action = SmsActionReceiver.ACTION_SMS_DELIVERED
-                    putExtra(SmsActionReceiver.EXTRA_MESSAGE_ID, messageId)
+                sentIntents.add(PendingIntent.getBroadcast(appContext, 0, sentIntent, flags))
+
+                if (deliveredIntents != null) {
+                    val deliveredIntent = Intent(appContext, SmsActionReceiver::class.java).apply {
+                        action = SmsActionReceiver.ACTION_SMS_DELIVERED
+                        data = Uri.parse("tosms://sms/delivered/$uniqueKey/$index")
+                        putExtra(SmsActionReceiver.EXTRA_MESSAGE_ID, messageId)
+                        putExtra(SmsActionReceiver.EXTRA_SUB_ID, resolvedSubId)
+                    }
+                    deliveredIntents.add(PendingIntent.getBroadcast(appContext, 0, deliveredIntent, flags))
                 }
-                sentIntents.add(
-                    PendingIntent.getBroadcast(appContext, baseRequestCode * 16 + index, sentIntent, flags)
-                )
-                deliveredIntents.add(
-                    PendingIntent.getBroadcast(appContext, baseRequestCode * 16 + index + 8_000, deliveredIntent, flags)
-                )
             }
 
             if (parts.size == 1) {
@@ -463,7 +480,7 @@ class SmsRepository(
                     null,
                     cleanBody,
                     sentIntents.first(),
-                    deliveredIntents.first(),
+                    deliveredIntents?.first(),
                 )
             } else {
                 smsManager.sendMultipartTextMessage(
@@ -477,9 +494,23 @@ class SmsRepository(
 
             Result.success(threadId)
         } catch (e: Exception) {
-            Log.e("SmsRepository", "Failed sending SMS", e)
+            Log.e("SmsRepository", "Failed sending SMS (subId=$resolvedSubId)", e)
+            if (messageId > 0L) {
+                markMessageStatus(messageId, Telephony.Sms.MESSAGE_TYPE_FAILED, Telephony.Sms.STATUS_FAILED)
+            }
             Result.failure(e)
         }
+    }
+
+    private fun resolveValidSubId(requestedSubId: Int): Int {
+        val activeIds = getActiveSims().map { it.subscriptionId }
+        if (activeIds.isNotEmpty()) {
+            if (requestedSubId in activeIds) return requestedSubId
+            val defId = getDefaultSmsSubId()
+            if (defId in activeIds) return defId
+            return activeIds.first()
+        }
+        return if (requestedSubId >= 0) requestedSubId else getDefaultSmsSubId()
     }
 
     private fun resolveSmsManager(subId: Int): SmsManager {
@@ -566,7 +597,7 @@ class SmsRepository(
         try {
             val uri = ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, messageId)
             val selection = if (preserveDelivered) {
-                "${Telephony.Sms.STATUS} != ${Telephony.Sms.STATUS_COMPLETE}"
+                "(${Telephony.Sms.STATUS} IS NULL OR ${Telephony.Sms.STATUS} != ${Telephony.Sms.STATUS_COMPLETE})"
             } else {
                 null
             }

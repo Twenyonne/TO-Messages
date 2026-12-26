@@ -21,6 +21,7 @@ class SmsActionReceiver : BroadcastReceiver() {
         val action = intent.action
         val capturedResultCode = resultCode
         val messageId = intent.getLongExtra(EXTRA_MESSAGE_ID, -1L)
+        val subId = intent.getIntExtra(EXTRA_SUB_ID, -1)
         val errExtra = intent.getIntExtra("errorCode", 0)
         val threadId = intent.getLongExtra(SmsNotificationHelper.EXTRA_THREAD_ID, -1L)
         val address = intent.getStringExtra(SmsNotificationHelper.EXTRA_ADDRESS).orEmpty()
@@ -51,7 +52,7 @@ class SmsActionReceiver : BroadcastReceiver() {
                             val encoded = ((errExtra and 0xFFFF) shl 8) or (capturedResultCode and 0xFF)
                             Log.w(
                                 "SmsActionReceiver",
-                                "SMS failed id=$messageId resultCode=$capturedResultCode errorCode=$errExtra"
+                                "SMS failed id=$messageId subId=$subId resultCode=$capturedResultCode errorCode=$errExtra"
                             )
                             repo.markMessageStatus(
                                 messageId = messageId,
@@ -81,7 +82,12 @@ class SmsActionReceiver : BroadcastReceiver() {
 
                     ACTION_DIRECT_REPLY -> {
                         if (address.isNotBlank() && replyText.isNotBlank()) {
-                            repo.sendSms(address, replyText)
+                            repo.sendSms(
+                                address = address,
+                                body = replyText,
+                                subId = subId,
+                                requestDeliveryReport = app.container.preferencesManager.preferences.value.deliveryReportsEnabled,
+                            )
                             app.container.soundManager.playSendSound()
                         }
                         if (threadId >= 0L) {
@@ -102,5 +108,6 @@ class SmsActionReceiver : BroadcastReceiver() {
         const val ACTION_MARK_READ = "com.example.action.MARK_READ"
         const val ACTION_DIRECT_REPLY = "com.example.action.DIRECT_REPLY"
         const val EXTRA_MESSAGE_ID = "extra_message_id"
+        const val EXTRA_SUB_ID = "extra_sub_id"
     }
 }
