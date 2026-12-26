@@ -30,8 +30,6 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -71,12 +69,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.BubbleStyle
-import com.example.ui.components.ChatWallpaper
-import com.example.ui.components.ChatWallpaperBackground
+import com.example.data.IncomingBubbleStyle
+import com.example.ui.components.ChatBackgroundPickerRow
+import com.example.ui.components.IncomingBubbleSwatchRow
 import com.example.ui.components.IosAvatar
 import com.example.ui.components.IosGroupedSection
 import com.example.ui.components.IosInsetDivider
 import com.example.ui.components.IosSwitch
+import com.example.ui.components.OutgoingBubbleSwatchRow
+import com.example.ui.components.resolveIncomingColors
+import com.example.ui.components.resolveOutgoingAccent
 import com.example.ui.theme.AppLanguage
 import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalIosColors
@@ -92,6 +94,8 @@ fun ContactInfoScreen(
     isMuted: Boolean,
     globalBubbleStyle: BubbleStyle,
     bubbleStyleOverride: String?,
+    globalIncomingBubbleStyle: IncomingBubbleStyle = IncomingBubbleStyle.DEFAULT,
+    incomingBubbleStyleOverride: String? = null,
     hasCustomAvatar: Boolean = false,
     hasCustomName: Boolean = false,
     chatBackgroundKey: String? = null,
@@ -99,6 +103,7 @@ fun ContactInfoScreen(
     onTogglePin: () -> Unit,
     onToggleMute: () -> Unit,
     onSetBubbleOverride: (String?) -> Unit,
+    onSetIncomingBubbleOverride: (String?) -> Unit = {},
     onSetCustomAvatar: (Uri?) -> Unit,
     onSetCustomName: (String?) -> Unit,
     onSetChatBackground: (String?) -> Unit,
@@ -331,107 +336,48 @@ fun ContactInfoScreen(
 
             Spacer(Modifier.height(20.dp))
 
-            val effectiveStyle = bubbleStyleOverride ?: globalBubbleStyle.key
+            val effectiveOutgoing = BubbleStyle.fromKey(bubbleStyleOverride ?: globalBubbleStyle.key)
+            val effectiveIncoming = IncomingBubbleStyle.fromKey(incomingBubbleStyleOverride ?: globalIncomingBubbleStyle.key)
             IosGroupedSection(header = strings.bubbleStyle) {
-                BubbleOptionRow(
-                    label = strings.imessageBlue,
-                    selected = effectiveStyle == BubbleStyle.IOS_BLUE.key,
-                    swatchColor = colors.accentBlue,
-                    onClick = { onSetBubbleOverride(BubbleStyle.IOS_BLUE.key) },
+                Text(
+                    text = strings.myBubbleColor,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.secondaryLabel,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
                 )
-                IosInsetDivider()
-                BubbleOptionRow(
-                    label = strings.classicSmsGreen,
-                    selected = effectiveStyle == BubbleStyle.SMS_GREEN.key,
-                    swatchColor = colors.accentGreen,
-                    onClick = { onSetBubbleOverride(BubbleStyle.SMS_GREEN.key) },
+                OutgoingBubbleSwatchRow(
+                    selectedStyle = effectiveOutgoing,
+                    language = language,
+                    onSelect = { onSetBubbleOverride(it.key) },
+                    tagPrefix = "contact_outgoing",
+                )
+                IosInsetDivider(startPadding = 16.dp)
+                Text(
+                    text = strings.incomingBubbleColor,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.secondaryLabel,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                )
+                IncomingBubbleSwatchRow(
+                    selectedStyle = effectiveIncoming,
+                    language = language,
+                    onSelect = { onSetIncomingBubbleOverride(it.key) },
+                    tagPrefix = "contact_incoming",
                 )
             }
 
             Spacer(Modifier.height(20.dp))
 
-            // Minimal Per-Contact Chat Background Picker
-            val currentWallpaper = ChatWallpaper.fromKey(chatBackgroundKey)
+            // Per-Contact Chat Background Picker (12 curated wallpapers)
             IosGroupedSection(header = strings.chatBackground) {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    items(ChatWallpaper.entries, key = { it.key }) { wp ->
-                        val isSelected = currentWallpaper == wp
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .clickable { onSetChatBackground(wp.key) }
-                                .testTag("wallpaper_${wp.key}"),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(width = 68.dp, height = 96.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .border(
-                                        width = if (isSelected) 2.5.dp else 1.dp,
-                                        color = if (isSelected) colors.accentBlue else colors.separator,
-                                        shape = RoundedCornerShape(14.dp),
-                                    ),
-                            ) {
-                                ChatWallpaperBackground(wallpaperKey = wp.key)
-                                // Miniature chat bubble preview
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(6.dp),
-                                    verticalArrangement = Arrangement.Bottom,
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(width = 30.dp, height = 10.dp)
-                                            .clip(RoundedCornerShape(5.dp))
-                                            .background(colors.incomingBubble.copy(alpha = 0.92f)),
-                                    )
-                                    Spacer(Modifier.height(4.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.End)
-                                            .size(width = 34.dp, height = 10.dp)
-                                            .clip(RoundedCornerShape(5.dp))
-                                            .background(
-                                                if (effectiveStyle == BubbleStyle.SMS_GREEN.key) colors.accentGreen
-                                                else colors.accentBlue
-                                            ),
-                                    )
-                                }
-                                if (isSelected) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(5.dp)
-                                            .size(18.dp)
-                                            .clip(CircleShape)
-                                            .background(colors.accentBlue),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(12.dp),
-                                        )
-                                    }
-                                }
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = if (language == AppLanguage.PERSIAN) wp.labelFa else wp.labelEn,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
-                                ),
-                                color = if (isSelected) colors.accentBlue else colors.secondaryLabel,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
+                ChatBackgroundPickerRow(
+                    selectedKey = chatBackgroundKey,
+                    outgoingBubbleColor = resolveOutgoingAccent(effectiveOutgoing, colors),
+                    incomingBubbleColor = resolveIncomingColors(effectiveIncoming, colors).first,
+                    language = language,
+                    onSelect = { key -> onSetChatBackground(key) },
+                    tagPrefix = "wallpaper",
+                )
             }
 
             Spacer(Modifier.height(22.dp))
@@ -559,31 +505,4 @@ private fun QuickActionTile(
     }
 }
 
-@Composable
-private fun BubbleOptionRow(
-    label: String,
-    selected: Boolean,
-    swatchColor: Color,
-    onClick: () -> Unit,
-) {
-    val colors = LocalIosColors.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(20.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(swatchColor),
-        )
-        Spacer(Modifier.width(12.dp))
-        Text(label, style = MaterialTheme.typography.bodyLarge, color = colors.label, modifier = Modifier.weight(1f))
-        if (selected) {
-            Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.accentBlue, modifier = Modifier.size(20.dp))
-        }
-    }
-}
+

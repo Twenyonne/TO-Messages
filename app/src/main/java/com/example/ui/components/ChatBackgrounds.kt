@@ -2,14 +2,40 @@ package com.example.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.ui.theme.AppLanguage
 import com.example.ui.theme.LocalIosColors
 
 enum class ChatWallpaper(
@@ -21,6 +47,10 @@ enum class ChatWallpaper(
     DEFAULT("default", "Default", "پیش‌فرض", false),
     DOTS("dots", "Dots", "نقطه‌ای", true),
     AURORA("aurora", "Aurora", "شفق", true),
+    STARLIGHT("starlight", "Starlight", "ستاره‌باران", true),
+    SUNSET("sunset", "Sunset", "غروب", true),
+    WAVES("waves", "Waves", "امواج", true),
+    PRISM("prism", "Prism", "منشوری", true),
     SAND("sand", "Sand", "شنی", true),
     OCEAN("ocean", "Ocean", "اقیانوس", true),
     SAGE("sage", "Sage", "مریم‌گلی", true),
@@ -95,6 +125,121 @@ fun ChatWallpaperBackground(
                             radius = size.maxDimension * 0.6f,
                         )
                     )
+                }
+            }
+
+            ChatWallpaper.STARLIGHT -> {
+                val top = if (isDark) Color(0xFF070A16) else Color(0xFFEEF2FF)
+                val bottom = if (isDark) Color(0xFF0E1328) else Color(0xFFE0E7FF)
+                val nebula = if (isDark) Color(0xFF4F46E5).copy(alpha = 0.20f) else Color(0xFF818CF8).copy(alpha = 0.24f)
+                val star = if (isDark) Color.White.copy(alpha = 0.22f) else Color(0xFF312E81).copy(alpha = 0.13f)
+                Canvas(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(top, bottom)))) {
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(nebula, Color.Transparent),
+                            center = Offset(size.width * 0.72f, size.height * 0.28f),
+                            radius = size.maxDimension * 0.72f,
+                        )
+                    )
+                    val cols = 5
+                    val cellW = size.width / cols
+                    val cellH = 44.dp.toPx()
+                    var row = 0
+                    var y = cellH * 0.5f
+                    while (y < size.height) {
+                        for (c in 0 until cols) {
+                            val hash = ((row * 73856093) xor (c * 19349663)) and 0x7FFFFFFF
+                            val sx = c * cellW + ((hash % 80) / 100f + 0.1f) * cellW
+                            val sy = y + (((hash / 80) % 70) / 100f - 0.35f) * cellH
+                            val radius = if (hash % 5 == 0) 1.7.dp.toPx() else 0.9.dp.toPx()
+                            drawCircle(color = star, radius = radius, center = Offset(sx, sy))
+                        }
+                        y += cellH
+                        row++
+                    }
+                }
+            }
+
+            ChatWallpaper.SUNSET -> {
+                val top = if (isDark) Color(0xFF1A0F1A) else Color(0xFFFFF3ED)
+                val mid = if (isDark) Color(0xFF211219) else Color(0xFFFDE7EA)
+                val bottom = if (isDark) Color(0xFF0E0910) else Color(0xFFF9DCE7)
+                val glowWarm = if (isDark) Color(0xFFFB7185).copy(alpha = 0.18f) else Color(0xFFFDA4AF).copy(alpha = 0.32f)
+                val glowGold = if (isDark) Color(0xFFF59E0B).copy(alpha = 0.13f) else Color(0xFFFCD34D).copy(alpha = 0.25f)
+                Canvas(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(top, mid, bottom)))) {
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(glowGold, Color.Transparent),
+                            center = Offset(size.width * 0.22f, size.height * 0.22f),
+                            radius = size.maxDimension * 0.65f,
+                        )
+                    )
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(glowWarm, Color.Transparent),
+                            center = Offset(size.width * 0.85f, size.height * 0.72f),
+                            radius = size.maxDimension * 0.7f,
+                        )
+                    )
+                }
+            }
+
+            ChatWallpaper.WAVES -> {
+                val top = if (isDark) Color(0xFF071315) else Color(0xFFECFEFF)
+                val bottom = if (isDark) Color(0xFF050B0F) else Color(0xFFE0F2FE)
+                val waveColor = if (isDark) Color(0xFF2DD4BF).copy(alpha = 0.08f) else Color(0xFF0284C7).copy(alpha = 0.08f)
+                Canvas(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(top, bottom)))) {
+                    val waveGap = 42.dp.toPx()
+                    val stroke = Stroke(width = 1.1.dp.toPx())
+                    var y = waveGap * 0.6f
+                    var i = 0
+                    while (y < size.height + waveGap) {
+                        val amp = (10 + (i % 3) * 4).dp.toPx()
+                        val path = Path().apply {
+                            moveTo(0f, y)
+                            cubicTo(
+                                size.width * 0.30f, y - amp,
+                                size.width * 0.70f, y + amp,
+                                size.width, y - amp * 0.2f,
+                            )
+                        }
+                        drawPath(path = path, color = waveColor, style = stroke)
+                        y += waveGap
+                        i++
+                    }
+                }
+            }
+
+            ChatWallpaper.PRISM -> {
+                val base = if (isDark) Color(0xFF0C0F14) else Color(0xFFF3F6FA)
+                val line = if (isDark) Color(0xFF94A3B8).copy(alpha = 0.055f) else Color(0xFF334155).copy(alpha = 0.06f)
+                val accentGlow = if (isDark) Color(0xFF38BDF8).copy(alpha = 0.09f) else Color(0xFF7DD3FC).copy(alpha = 0.22f)
+                Canvas(Modifier.fillMaxSize().background(base)) {
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(accentGlow, Color.Transparent),
+                            center = Offset(size.width * 0.5f, size.height * 0.35f),
+                            radius = size.maxDimension * 0.75f,
+                        )
+                    )
+                    val step = 34.dp.toPx()
+                    val strokePx = 0.8.dp.toPx()
+                    var x = -size.height
+                    while (x < size.width + size.height) {
+                        drawLine(
+                            color = line,
+                            start = Offset(x, 0f),
+                            end = Offset(x + size.height * 0.65f, size.height),
+                            strokeWidth = strokePx,
+                        )
+                        drawLine(
+                            color = line,
+                            start = Offset(x + size.height * 0.65f, 0f),
+                            end = Offset(x, size.height),
+                            strokeWidth = strokePx,
+                        )
+                        x += step
+                    }
                 }
             }
 
@@ -180,6 +325,96 @@ fun ChatWallpaperBackground(
                         x += gap
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun ChatBackgroundPickerRow(
+    selectedKey: String?,
+    outgoingBubbleColor: Color,
+    language: AppLanguage,
+    onSelect: (String) -> Unit,
+    incomingBubbleColor: Color? = null,
+    tagPrefix: String = "wallpaper",
+) {
+    val colors = LocalIosColors.current
+    val currentWallpaper = ChatWallpaper.fromKey(selectedKey)
+    val resolvedIncomingPreview = incomingBubbleColor ?: colors.incomingBubble.copy(alpha = 0.92f)
+
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        items(ChatWallpaper.entries, key = { it.key }) { wp ->
+            val isSelected = currentWallpaper == wp
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .clickable { onSelect(wp.key) }
+                    .testTag("${tagPrefix}_${wp.key}"),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 68.dp, height = 96.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .border(
+                            width = if (isSelected) 2.5.dp else 1.dp,
+                            color = if (isSelected) colors.accentBlue else colors.separator,
+                            shape = RoundedCornerShape(14.dp),
+                        ),
+                ) {
+                    ChatWallpaperBackground(wallpaperKey = wp.key)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(6.dp),
+                        verticalArrangement = Arrangement.Bottom,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 30.dp, height = 10.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(resolvedIncomingPreview),
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.End)
+                                .size(width = 34.dp, height = 10.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(outgoingBubbleColor),
+                        )
+                    }
+                    if (isSelected) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(5.dp)
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(colors.accentBlue),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = if (language == AppLanguage.PERSIAN) wp.labelFa else wp.labelEn,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                    ),
+                    color = if (isSelected) colors.accentBlue else colors.secondaryLabel,
+                )
             }
         }
     }

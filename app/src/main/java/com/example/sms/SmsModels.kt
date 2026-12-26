@@ -23,7 +23,20 @@ enum class SendEffect(val key: String) {
     }
 }
 
-val TapbackEmojis = listOf("❤️", "👍", "👎", "😂", "‼️", "❓")
+val TapbackEmojis = listOf("❤️", "👍", "👎", "😂", "🔥", "😮", "😢")
+
+val AllReactionEmojis = listOf(
+    "❤️", "👍", "👎", "😂", "🔥", "😮", "😢",
+    "❤️‍🔥", "🥰", "👏", "🤩", "🥳", "🎉", "🤯",
+    "🤔", "😱", "🤬", "😭", "🙏", "👌", "🤝",
+    "💯", "✨", "⚡", "💔", "😍", "😘", "🥺",
+    "🫡", "🫠", "🤣", "😈", "😇", "🤓", "😎",
+    "😴", "🤮", "🤧", "🤡", "💩", "👻", "👽",
+    "👾", "🎃", "🙈", "🙉", "🙊", "🕊️", "🐳",
+    "🦄", "🍓", "🍌", "🍾", "🏆", "🎯", "💎",
+    "🌹", "⛄", "💅", "👀", "✍️", "🤷", "🤦",
+    "‼️", "❓",
+)
 
 @Immutable
 data class ContactInfo(
@@ -62,6 +75,7 @@ data class ConversationItem(
     val chatBackgroundKey: String? = null,
     val hasCustomAvatar: Boolean = false,
     val hasCustomName: Boolean = false,
+    val incomingBubbleStyleOverride: String? = null,
 )
 
 @Immutable

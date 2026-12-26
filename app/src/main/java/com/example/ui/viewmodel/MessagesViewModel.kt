@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.AppContainer
 import com.example.data.AppPreferences
 import com.example.data.BubbleStyle
+import com.example.data.IncomingBubbleStyle
 import com.example.data.ReceiveChime
 import com.example.data.local.CachedConversationEntity
 import com.example.data.local.MessageMetaEntity
@@ -23,6 +24,8 @@ import com.example.ui.theme.AppLanguage
 import com.example.ui.theme.AppThemeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -30,6 +33,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -92,10 +96,10 @@ class MessagesViewModel(
     private val _isDefaultSmsApp = MutableStateFlow(smsRepo.isDefaultSmsApp())
     val isDefaultSmsApp: StateFlow<Boolean> = _isDefaultSmsApp.asStateFlow()
 
-    private val _activeSims = MutableStateFlow(smsRepo.getActiveSims())
+    private val _activeSims = MutableStateFlow<List<SimCardInfo>>(emptyList())
     val activeSims: StateFlow<List<SimCardInfo>> = _activeSims.asStateFlow()
 
-    private val _defaultSmsSubId = MutableStateFlow(smsRepo.getDefaultSmsSubId())
+    private val _defaultSmsSubId = MutableStateFlow(-1)
     val defaultSmsSubId: StateFlow<Int> = _defaultSmsSubId.asStateFlow()
 
     private val _searchQuery = MutableStateFlow("")
@@ -128,10 +132,24 @@ class MessagesViewModel(
     val hasOlderMessages: StateFlow<Boolean> = _hasOlderMessages.asStateFlow()
 
     private val _cachedConversations = MutableStateFlow<List<SmsRepository.RawConversation>>(emptyList())
+    private val _postOpenHydrationJob = kotlinx.coroutines.flow.MutableStateFlow<Job?>(null)
+    private val cacheLock = Any()
+    private val threadMessagesCache = object : LinkedHashMap<Long, Pair<List<SmsMessageItem>, Boolean>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Pair<List<SmsMessageItem>, Boolean>>?): Boolean {
+            return size > 12
+        }
+    }
+    @Volatile
+    private var didWarmTopThreads = false
 
     init {
-        // Hydrate cached conversation list in ~15ms on cold start so weak phones show chats instantly
+        // Hydrate SIM info & cached conversation list asynchronously off main thread for fastest cold startup
         viewModelScope.launch(Dispatchers.IO) {
+            try {
+                _activeSims.value = smsRepo.getActiveSims()
+                _defaultSmsSubId.value = smsRepo.getDefaultSmsSubId()
+            } catch (_: Exception) {
+            }
             try {
                 val cached = metaDao.getCachedConversations().map { row ->
                     SmsRepository.RawConversation(
@@ -150,10 +168,62 @@ class MessagesViewModel(
                 if (cached.isNotEmpty()) {
                     _cachedConversations.value = cached
                     _isConversationsLoaded.value = true
+                    warmTopThreadsOnce(cached.take(3).map { it.threadId })
                 }
             } catch (_: Exception) {
             }
         }
+    }
+
+    private fun warmTopThreadsOnce(threadIds: List<Long>) {
+        if (didWarmTopThreads || threadIds.isEmpty()) return
+        didWarmTopThreads = true
+        viewModelScope.launch(Dispatchers.IO) {
+            for (tid in threadIds) {
+                val alreadyCached = synchronized(cacheLock) { threadMessagesCache.containsKey(tid) }
+                if (alreadyCached) continue
+                try {
+                    val (rawList, hasMore) = smsRepo.loadMessagesForThreadPaged(tid, FAST_OPEN_PAGE_SIZE)
+                    val metaList = metaDao.observeMessageMetaForThreadOnce(tid)
+                    val processed = buildProcessedMessages(rawList, metaList)
+                    synchronized(cacheLock) {
+                        if (!threadMessagesCache.containsKey(tid)) {
+                            threadMessagesCache[tid] = processed to hasMore
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    private fun buildProcessedMessages(
+        rawList: List<SmsRepository.RawSmsMessage>,
+        metaList: List<MessageMetaEntity>,
+    ): List<SmsMessageItem> {
+        val metaMap = metaList.associateBy { it.messageId }
+        val localReactionIds = metaList
+            .filter { !it.reactionEmoji.isNullOrBlank() }
+            .mapTo(HashSet()) { it.messageId }
+        val mapped = rawList.map { raw ->
+            val meta = metaMap[raw.id]
+            SmsMessageItem(
+                id = raw.id,
+                threadId = raw.threadId,
+                address = raw.address,
+                body = raw.body,
+                timestamp = raw.timestamp,
+                isOutgoing = raw.isOutgoing,
+                status = raw.status,
+                subId = raw.subId,
+                reactionEmoji = meta?.reactionEmoji,
+                replyToMessageId = meta?.replyToMessageId,
+                replyToPreview = meta?.replyToPreview,
+                sendEffect = SendEffect.fromKey(meta?.sendEffect),
+                errorCode = raw.errorCode,
+            )
+        }
+        return com.example.sms.SmsSmartFormat.processThreadMessagesWithMeta(mapped, localReactionIds).messages
     }
 
     private val smsSignal = combine(
@@ -237,6 +307,7 @@ class MessagesViewModel(
                 chatBackgroundKey = meta?.chatBackgroundKey,
                 hasCustomAvatar = customAvatar != null,
                 hasCustomName = customName != null,
+                incomingBubbleStyleOverride = meta?.incomingBubbleStyleOverride,
             )
         }.sortedWith(
             compareByDescending<ConversationItem> { it.isPinned }
@@ -246,67 +317,86 @@ class MessagesViewModel(
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    private val activeRawMessages: StateFlow<List<SmsRepository.RawSmsMessage>> = combine(
+    private data class RawThreadBatch(
+        val threadId: Long?,
+        val rawList: List<SmsRepository.RawSmsMessage>,
+        val hasMore: Boolean,
+    )
+
+    private data class MetaThreadBatch(
+        val threadId: Long?,
+        val metaList: List<MessageMetaEntity>?,
+    )
+
+    private val activeRawBatch: StateFlow<RawThreadBatch> = combine(
         _activeThreadId,
         smsSignal,
         _messagePageLimit,
     ) { threadId, _, pageLimit ->
         if (threadId == null || threadId <= 0L) {
-            _hasOlderMessages.value = false
-            _isMessagesLoaded.value = true
-            emptyList()
+            RawThreadBatch(threadId, emptyList(), false)
         } else {
             var (list, hasMore) = smsRepo.loadMessagesForThreadPaged(threadId, pageLimit)
-            // If an SMS reaction references a message older than the loaded page, expand once so it attaches cleanly
-            if (hasMore && pageLimit < FULL_HISTORY_LIMIT && com.example.sms.SmsSmartFormat.hasUnmatchedReaction(list)) {
+            // Defer full-history scan until after initial chat open animation settles (pageLimit > FAST_OPEN_PAGE_SIZE)
+            if (pageLimit > FAST_OPEN_PAGE_SIZE &&
+                hasMore &&
+                pageLimit < FULL_HISTORY_LIMIT &&
+                com.example.sms.SmsSmartFormat.hasUnmatchedReaction(list)
+            ) {
                 val expanded = smsRepo.loadMessagesForThreadPaged(threadId, FULL_HISTORY_LIMIT)
                 list = expanded.first
                 hasMore = expanded.second
             }
-            _hasOlderMessages.value = hasMore
-            list
+            RawThreadBatch(threadId, list, hasMore)
         }
     }.flowOn(Dispatchers.IO)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), RawThreadBatch(null, emptyList(), false))
 
-    private val activeMetaMessages: StateFlow<List<MessageMetaEntity>> = _activeThreadId
+    private val activeMetaBatch: StateFlow<MetaThreadBatch> = _activeThreadId
         .flatMapLatest { threadId ->
-            if (threadId == null || threadId <= 0L) flowOf(emptyList())
-            else metaDao.observeMessageMetaForThread(threadId)
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+            if (threadId == null || threadId <= 0L) {
+                flowOf(MetaThreadBatch(threadId, emptyList()))
+            } else {
+                flow {
+                    // Sentinel until Room returns the real meta rows for this exact threadId (prevents reaction scroll race)
+                    emit(MetaThreadBatch(threadId, null))
+                    metaDao.observeMessageMetaForThread(threadId).collect { list ->
+                        emit(MetaThreadBatch(threadId, list))
+                    }
+                }
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MetaThreadBatch(null, null))
 
     val activeMessages: StateFlow<List<SmsMessageItem>> = combine(
-        activeRawMessages,
-        activeMetaMessages,
+        activeRawBatch,
+        activeMetaBatch,
         _activeThreadId,
-    ) { rawList, metaList, activeId ->
-        val metaMap = metaList.associateBy { it.messageId }
-        val localReactionIds = metaList
-            .filter { !it.reactionEmoji.isNullOrBlank() }
-            .mapTo(HashSet()) { it.messageId }
-        val mapped = rawList.map { raw ->
-            val meta = metaMap[raw.id]
-            SmsMessageItem(
-                id = raw.id,
-                threadId = raw.threadId,
-                address = raw.address,
-                body = raw.body,
-                timestamp = raw.timestamp,
-                isOutgoing = raw.isOutgoing,
-                status = raw.status,
-                subId = raw.subId,
-                reactionEmoji = meta?.reactionEmoji,
-                replyToMessageId = meta?.replyToMessageId,
-                replyToPreview = meta?.replyToPreview,
-                sendEffect = SendEffect.fromKey(meta?.sendEffect),
-                errorCode = raw.errorCode,
-            )
-        }
-        val result = com.example.sms.SmsSmartFormat.processThreadMessagesWithMeta(mapped, localReactionIds).messages
-        if (activeId == null || activeId <= 0L || mapped.isNotEmpty() || _hasOlderMessages.value == false) {
+    ) { rawBatch, metaBatch, activeId ->
+        if (activeId == null || activeId <= 0L) {
+            _hasOlderMessages.value = false
             _isMessagesLoaded.value = true
+            return@combine emptyList()
         }
-        result
+
+        // Wait until BOTH SMS raw rows AND Room meta rows belong to activeId — never emit partial reactionless data!
+        if (rawBatch.threadId != activeId || metaBatch.threadId != activeId || metaBatch.metaList == null) {
+            val cached = synchronized(cacheLock) { threadMessagesCache[activeId] }
+            return@combine if (cached != null) {
+                _hasOlderMessages.value = cached.second
+                _isMessagesLoaded.value = true
+                cached.first
+            } else {
+                emptyList()
+            }
+        }
+
+        val processed = buildProcessedMessages(rawBatch.rawList, metaBatch.metaList)
+        synchronized(cacheLock) {
+            threadMessagesCache[activeId] = processed to rawBatch.hasMore
+        }
+        _hasOlderMessages.value = rawBatch.hasMore
+        _isMessagesLoaded.value = true
+        processed
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -394,16 +484,15 @@ class MessagesViewModel(
         highlightQuery: String? = null,
         context: android.content.Context,
     ) {
-        if (_activeThreadId.value != threadId) {
+        _postOpenHydrationJob.value?.cancel()
+        val hasCached = synchronized(cacheLock) { threadMessagesCache.containsKey(threadId) }
+        if (_activeThreadId.value != threadId && !hasCached) {
             _isMessagesLoaded.value = false
             _hasOlderMessages.value = false
         }
-        // Load full history when jumping directly to a global search match; otherwise load fast 80-message page
-        _messagePageLimit.value = if (messageId != null || !highlightQuery.isNullOrBlank()) {
-            FULL_HISTORY_LIMIT
-        } else {
-            INITIAL_MESSAGE_PAGE_SIZE
-        }
+        val isSearchJump = messageId != null || !highlightQuery.isNullOrBlank()
+        // Open with fast 32-message slice so slide-in animation runs at full 60/120fps, then silently hydrate more after 320ms
+        _messagePageLimit.value = if (isSearchJump) FULL_HISTORY_LIMIT else FAST_OPEN_PAGE_SIZE
         _activeThreadId.value = threadId
         com.example.sms.ActiveChatTracker.activeThreadId = threadId
         _screenStack.value = listOf(
@@ -417,7 +506,15 @@ class MessagesViewModel(
             )
         )
         hapticManager.tapLight()
-        viewModelScope.launch {
+        if (!isSearchJump) {
+            _postOpenHydrationJob.value = viewModelScope.launch {
+                delay(320)
+                if (_activeThreadId.value == threadId && _messagePageLimit.value < INITIAL_MESSAGE_PAGE_SIZE) {
+                    _messagePageLimit.value = INITIAL_MESSAGE_PAGE_SIZE
+                }
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
             smsRepo.markThreadRead(threadId, true)
             SmsNotificationHelper.cancelNotification(context, threadId)
             _refreshTick.value += 1
@@ -561,6 +658,13 @@ class MessagesViewModel(
         }
     }
 
+    fun setThreadIncomingBubbleOverride(threadId: Long, address: String, styleKey: String?) {
+        hapticManager.tapLight()
+        viewModelScope.launch {
+            smsRepo.setThreadIncomingBubbleOverride(threadId, address, styleKey)
+        }
+    }
+
     fun setPreferredSim(threadId: Long, address: String, subId: Int) {
         hapticManager.tapLight()
         viewModelScope.launch {
@@ -586,6 +690,14 @@ class MessagesViewModel(
         hapticManager.tapLight()
         viewModelScope.launch {
             smsRepo.setThreadChatBackground(threadId, address, wallpaperKey)
+        }
+    }
+
+    fun setDefaultChatBackground(wallpaperKey: String) {
+        hapticManager.tapLight()
+        preferencesManager.setDefaultChatBackground(wallpaperKey)
+        viewModelScope.launch {
+            smsRepo.clearAllChatBackgroundOverrides()
         }
     }
 
@@ -673,6 +785,11 @@ class MessagesViewModel(
     fun setBubbleStyle(style: BubbleStyle) {
         hapticManager.tapLight()
         preferencesManager.setBubbleStyle(style)
+    }
+
+    fun setIncomingBubbleStyle(style: IncomingBubbleStyle) {
+        hapticManager.tapLight()
+        preferencesManager.setIncomingBubbleStyle(style)
     }
 
     fun setSoundsEnabled(enabled: Boolean) {
@@ -788,7 +905,8 @@ class MessagesViewModel(
     }
 
     companion object {
-        private const val INITIAL_MESSAGE_PAGE_SIZE = 80
+        private const val FAST_OPEN_PAGE_SIZE = 32
+        private const val INITIAL_MESSAGE_PAGE_SIZE = 90
         private const val MESSAGE_PAGE_STEP = 100
         private const val FULL_HISTORY_LIMIT = 50_000
     }

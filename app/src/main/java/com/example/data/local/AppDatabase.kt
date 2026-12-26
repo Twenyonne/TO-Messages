@@ -27,6 +27,7 @@ data class ThreadMetaEntity(
     val customName: String? = null,
     val customAvatarUri: String? = null,
     val chatBackgroundKey: String? = null,
+    val incomingBubbleStyleOverride: String? = null,
 )
 
 @Entity(tableName = "message_meta")
@@ -79,8 +80,14 @@ interface MessagesMetaDao {
     @Query("DELETE FROM thread_meta WHERE threadId = :threadId")
     suspend fun deleteThreadMeta(threadId: Long)
 
+    @Query("UPDATE thread_meta SET chatBackgroundKey = NULL WHERE chatBackgroundKey IS NOT NULL")
+    suspend fun clearAllChatBackgroundOverrides()
+
     @Query("SELECT * FROM message_meta WHERE threadId = :threadId")
     fun observeMessageMetaForThread(threadId: Long): Flow<List<MessageMetaEntity>>
+
+    @Query("SELECT * FROM message_meta WHERE threadId = :threadId")
+    suspend fun observeMessageMetaForThreadOnce(threadId: Long): List<MessageMetaEntity>
 
     @Query("SELECT * FROM message_meta WHERE messageId = :messageId LIMIT 1")
     suspend fun getMessageMeta(messageId: Long): MessageMetaEntity?
@@ -128,7 +135,7 @@ interface MessagesMetaDao {
         CachedConversationEntity::class,
         ScheduledMessageEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -181,13 +188,19 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE thread_meta ADD COLUMN incomingBubbleStyleOverride TEXT")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
                     "to_messages_meta.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .fallbackToDestructiveMigration(true)
                     .build()
                     .also { instance = it }

@@ -10,6 +10,11 @@ import android.util.Log
 import com.example.R
 import com.example.data.PreferencesManager
 import com.example.data.ReceiveChime
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 
 class SoundManager(
@@ -24,36 +29,46 @@ class SoundManager(
         .setLegacyStreamType(AudioManager.STREAM_NOTIFICATION)
         .build()
 
+    private val loadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val loadedSamples = ConcurrentHashMap<Int, Boolean>()
-    private val soundPool: SoundPool
-    private val sendId: Int
-    private val triToneId: Int
-    private val crystalNoteId: Int
-    private val receivedInChatId: Int
-    private val auroraId: Int
-    private val tapbackId: Int
+
+    @Volatile
+    private var soundPool: SoundPool? = null
+
+    @Volatile private var sendId: Int = 0
+    @Volatile private var triToneId: Int = 0
+    @Volatile private var crystalNoteId: Int = 0
+    @Volatile private var receivedInChatId: Int = 0
+    @Volatile private var auroraId: Int = 0
+    @Volatile private var tapbackId: Int = 0
 
     @Volatile
     private var activePlayer: MediaPlayer? = null
 
     init {
-        soundPool = SoundPool.Builder()
-            .setMaxStreams(4)
-            .setAudioAttributes(audioAttrs)
-            .build()
-
-        soundPool.setOnLoadCompleteListener { _, sampleId, status ->
-            if (status == 0) {
-                loadedSamples[sampleId] = true
+        // Load SoundPool samples asynchronously off the main thread for faster cold app startup
+        loadScope.launch {
+            try {
+                val pool = SoundPool.Builder()
+                    .setMaxStreams(4)
+                    .setAudioAttributes(audioAttrs)
+                    .build()
+                pool.setOnLoadCompleteListener { _, sampleId, status ->
+                    if (status == 0) {
+                        loadedSamples[sampleId] = true
+                    }
+                }
+                soundPool = pool
+                sendId = pool.load(appContext, R.raw.snd_send_whoosh, 1)
+                triToneId = pool.load(appContext, R.raw.snd_receive_chime, 1)
+                crystalNoteId = pool.load(appContext, R.raw.snd_note_ding, 1)
+                receivedInChatId = pool.load(appContext, R.raw.snd_received_in_chat, 1)
+                auroraId = pool.load(appContext, R.raw.snd_aurora_chime, 1)
+                tapbackId = pool.load(appContext, R.raw.snd_tapback_pop, 1)
+            } catch (e: Exception) {
+                Log.w("SoundManager", "Async SoundPool init failed", e)
             }
         }
-
-        sendId = soundPool.load(appContext, R.raw.snd_send_whoosh, 1)
-        triToneId = soundPool.load(appContext, R.raw.snd_receive_chime, 1)
-        crystalNoteId = soundPool.load(appContext, R.raw.snd_note_ding, 1)
-        receivedInChatId = soundPool.load(appContext, R.raw.snd_received_in_chat, 1)
-        auroraId = soundPool.load(appContext, R.raw.snd_aurora_chime, 1)
-        tapbackId = soundPool.load(appContext, R.raw.snd_tapback_pop, 1)
     }
 
     private fun canPlayNotificationAudio(): Boolean {
@@ -97,8 +112,9 @@ class SoundManager(
     }
 
     private fun playOrFallback(sampleId: Int, rawResId: Int, volume: Float) {
-        if (loadedSamples[sampleId] == true) {
-            val result = soundPool.play(sampleId, volume, volume, 1, 0, 1.0f)
+        val pool = soundPool
+        if (pool != null && sampleId != 0 && loadedSamples[sampleId] == true) {
+            val result = pool.play(sampleId, volume, volume, 1, 0, 1.0f)
             if (result != 0) return
         }
         playRawResource(rawResId, volume)
@@ -164,7 +180,9 @@ class SoundManager(
     }
 
     fun release() {
+        loadScope.cancel()
         releaseActivePlayer()
-        soundPool.release()
+        soundPool?.release()
+        soundPool = null
     }
 }

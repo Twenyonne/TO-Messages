@@ -163,6 +163,10 @@ data class AppStrings(
     val locationOffTitle: String,
     val locationOffBody: String,
     val turnOnLocation: String,
+    val globalChatBackgroundHint: String,
+    val moreReactions: String,
+    val myBubbleColor: String,
+    val incomingBubbleColor: String,
 )
 
 val EnglishStrings = AppStrings(
@@ -332,6 +336,10 @@ val EnglishStrings = AppStrings(
     locationOffTitle = "Location is Turned Off",
     locationOffBody = "Turn on device Location to share your current position. Once enabled, return here and it will be added automatically.",
     turnOnLocation = "Turn On",
+    globalChatBackgroundHint = "Applies to all chats (can still be customized per contact).",
+    moreReactions = "More reactions",
+    myBubbleColor = "My Bubble Color",
+    incomingBubbleColor = "Incoming Bubble Color",
 )
 
 val PersianStrings = AppStrings(
@@ -501,4 +509,8 @@ val PersianStrings = AppStrings(
     locationOffTitle = "موقعیت مکانی خاموش است",
     locationOffBody = "برای ارسال لوکیشن، موقعیت مکانی گوشی را روشن کنید. پس از روشن کردن و برگشت به اپ، به‌صورت خودکار ادامه پیدا می‌کند.",
     turnOnLocation = "روشن کردن",
+    globalChatBackgroundHint = "برای همه گفتگوها اعمال می‌شود (در صفحه هر مخاطب قابل تغییر جداگانه است).",
+    moreReactions = "واکنش‌های بیشتر",
+    myBubbleColor = "رنگ پیام‌های من",
+    incomingBubbleColor = "رنگ پیام‌های طرف مقابل",
 )

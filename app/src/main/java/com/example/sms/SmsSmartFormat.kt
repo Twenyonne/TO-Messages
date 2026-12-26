@@ -9,17 +9,17 @@ object SmsSmartFormat {
     private const val MAX_REACTION_SNIPPET = 24
     private const val MAX_REPLY_SNIPPET = 28
 
-    private val persianReactionRegex = Regex("""^(.{1,4})\s+روی\s+[«"“](.+?)[»"”]\s*$""")
-    private val persianGoogleReactionRegex = Regex("""^واکنش\s+(.{1,4})\s+به\s+[«"“](.+?)[»"”]\s*$""")
+    private val persianReactionRegex = Regex("""^(.{1,12})\s+روی\s+[«"“](.+?)[»"”]\s*$""")
+    private val persianGoogleReactionRegex = Regex("""^واکنش\s+(.{1,12})\s+به\s+[«"“](.+?)[»"”]\s*$""")
     private val englishNamedReactionRegex = Regex(
         """^(Loved|Liked|Disliked|Laughed at|Emphasized|Questioned)\s+[“"«](.+?)[”"»]\s*$""",
         RegexOption.IGNORE_CASE,
     )
     private val googleMessagesReactionRegex = Regex(
-        """^Reacted\s+(.{1,4})\s+to\s+[“"«](.+?)[”"»]\s*$""",
+        """^Reacted\s+(.{1,12})\s+to\s+[“"«](.+?)[”"»]\s*$""",
         RegexOption.IGNORE_CASE,
     )
-    private val englishEmojiReactionRegex = Regex("""^(.{1,4})\s+to\s+[“"«](.+?)[”"»]\s*$""")
+    private val englishEmojiReactionRegex = Regex("""^(.{1,12})\s+to\s+[“"«](.+?)[”"»]\s*$""")
     private val replyQuoteRegex = Regex("""^↩\s*[«"“](.+?)[»"”]\s*\r?\n([\s\S]+)$""")
     private val invisibleBidiRegex = Regex("""[\u200B\u200E\u200F\u202A-\u202E\u2066-\u2069]""")
 
@@ -64,7 +64,7 @@ object SmsSmartFormat {
 
     fun parseReaction(body: String): ParsedReaction? {
         val trimmed = body.trim()
-        if (trimmed.isEmpty() || trimmed.length > 90) return null
+        if (trimmed.isEmpty() || trimmed.length > 110) return null
 
         persianReactionRegex.matchEntire(trimmed)?.let { m ->
             val candidate = m.groupValues[1].trim()
@@ -136,8 +136,8 @@ object SmsSmartFormat {
     }
 
     private fun isLikelyReactionEmoji(s: String): Boolean {
-        if (s in TapbackEmojis || s == "❤" || s == "‼") return true
-        return s.any { ch -> ch.code >= 0x203C }
+        if (s in TapbackEmojis || s in AllReactionEmojis || s == "❤" || s == "‼") return true
+        return s.any { ch -> ch.code >= 0x203C || Character.isHighSurrogate(ch) }
     }
 
     const val REMOVED_REACTION_SENTINEL = "__to_removed__"

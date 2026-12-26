@@ -291,10 +291,12 @@ class MainActivity : ComponentActivity() {
                                 initialDraft = activeThreadMeta?.draftText ?: convo?.draftText.orEmpty(),
                                 globalBubbleStyle = prefs.bubbleStyle,
                                 threadBubbleOverride = activeThreadMeta?.bubbleStyleOverride ?: convo?.bubbleStyleOverride,
+                                globalIncomingBubbleStyle = prefs.incomingBubbleStyle,
+                                threadIncomingBubbleOverride = activeThreadMeta?.incomingBubbleStyleOverride ?: convo?.incomingBubbleStyleOverride,
                                 activeSims = activeSims,
                                 defaultSmsSubId = defaultSmsSubId,
                                 preferredSubId = activeThreadMeta?.preferredSubId ?: convo?.preferredSubId ?: -1,
-                                chatBackgroundKey = activeThreadMeta?.chatBackgroundKey ?: convo?.chatBackgroundKey,
+                                chatBackgroundKey = activeThreadMeta?.chatBackgroundKey ?: convo?.chatBackgroundKey ?: prefs.defaultChatBackgroundKey,
                                 activeEffect = activeEffect,
                                 initialHighlightMessageId = target.initialHighlightMessageId,
                                 initialSearchQuery = target.initialSearchQuery,
@@ -375,14 +377,19 @@ class MainActivity : ComponentActivity() {
                                 isMuted = convo?.isMuted ?: false,
                                 globalBubbleStyle = prefs.bubbleStyle,
                                 bubbleStyleOverride = activeThreadMeta?.bubbleStyleOverride ?: convo?.bubbleStyleOverride,
+                                globalIncomingBubbleStyle = prefs.incomingBubbleStyle,
+                                incomingBubbleStyleOverride = activeThreadMeta?.incomingBubbleStyleOverride ?: convo?.incomingBubbleStyleOverride,
                                 hasCustomAvatar = convo?.hasCustomAvatar ?: false,
                                 hasCustomName = convo?.hasCustomName ?: false,
-                                chatBackgroundKey = activeThreadMeta?.chatBackgroundKey ?: convo?.chatBackgroundKey,
+                                chatBackgroundKey = activeThreadMeta?.chatBackgroundKey ?: convo?.chatBackgroundKey ?: prefs.defaultChatBackgroundKey,
                                 onBack = vm::navigateBack,
                                 onTogglePin = { vm.togglePin(target.threadId, target.address) },
                                 onToggleMute = { vm.toggleMute(target.threadId, target.address) },
                                 onSetBubbleOverride = { style ->
                                     vm.setThreadBubbleOverride(target.threadId, target.address, style)
+                                },
+                                onSetIncomingBubbleOverride = { style ->
+                                    vm.setThreadIncomingBubbleOverride(target.threadId, target.address, style)
                                 },
                                 onSetCustomAvatar = { uri ->
                                     vm.setThreadCustomAvatar(target.threadId, target.address, uri)
@@ -405,6 +412,7 @@ class MainActivity : ComponentActivity() {
                                 onLanguageChange = vm::setLanguage,
                                 onThemeModeChange = vm::setThemeMode,
                                 onBubbleStyleChange = vm::setBubbleStyle,
+                                onIncomingBubbleStyleChange = vm::setIncomingBubbleStyle,
                                 onSoundsEnabledChange = vm::setSoundsEnabled,
                                 onHapticsEnabledChange = vm::setHapticsEnabled,
                                 onReceiveChimeChange = vm::setReceiveChime,
@@ -417,6 +425,7 @@ class MainActivity : ComponentActivity() {
                                 onSendReactionsAsSmsChange = vm::setSendReactionsAsSms,
                                 onIncludeReplyQuoteSmsChange = vm::setIncludeReplyQuoteSms,
                                 onLiteBlurChange = vm::setLiteBlurEnabled,
+                                onDefaultChatBackgroundChange = vm::setDefaultChatBackground,
                                 onBack = vm::navigateBack,
                             )
                         }

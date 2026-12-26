@@ -847,6 +847,15 @@ class SmsRepository(
         metaDao.upsertThreadMeta(current.copy(address = address, bubbleStyleOverride = styleKey))
     }
 
+    suspend fun setThreadIncomingBubbleOverride(threadId: Long, address: String, styleKey: String?) = withContext(Dispatchers.IO) {
+        val current = metaDao.getThreadMeta(threadId) ?: ThreadMetaEntity(threadId = threadId, address = address)
+        metaDao.upsertThreadMeta(current.copy(address = address, incomingBubbleStyleOverride = styleKey))
+    }
+
+    suspend fun clearAllChatBackgroundOverrides() = withContext(Dispatchers.IO) {
+        metaDao.clearAllChatBackgroundOverrides()
+    }
+
     suspend fun saveDraft(threadId: Long, address: String, draft: String) = withContext(Dispatchers.IO) {
         val current = metaDao.getThreadMeta(threadId) ?: ThreadMetaEntity(threadId = threadId, address = address)
         metaDao.upsertThreadMeta(current.copy(address = address, draftText = draft))

@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png" width="96" height="96" alt="TO Messages icon" />
+  <img src="docs/app_icon.png" width="96" height="96" alt="TO Messages icon" />
   <h1>TO Messages</h1>
   <p>
     A fast, privacy-first default SMS messenger for Android with an iOS-inspired frosted-glass design, full Dual-SIM control, and native English &amp; Persian (RTL) support.
@@ -85,7 +85,7 @@
 
 ## Releases & Updates
 
-Pre-built signed APKs are published automatically in [**GitHub Releases**](https://github.com/osvald21/TO-Messages/releases) on pushes to `main`/`master` (using `versionName` from `app/build.gradle.kts`, e.g. `v1.5.0`) or whenever a version tag (`v*`) is pushed.
+Pre-built signed APKs are published automatically in [**GitHub Releases**](https://github.com/osvald21/TO-Messages/releases) on pushes to `main`/`master` (using `versionName` from `app/build.gradle.kts`, e.g. `v1.6.0`) or whenever a version tag (`v*`) is pushed.
 
 Inside the app, you can also open **Settings → Check for Updates** to compare your installed version against the latest GitHub release tag.
 

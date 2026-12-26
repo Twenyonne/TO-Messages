@@ -40,11 +40,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -170,7 +173,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.BubbleStyle
+import com.example.data.IncomingBubbleStyle
 import com.example.data.local.ScheduledMessageEntity
+import com.example.sms.AllReactionEmojis
 import com.example.sms.MessageDeliveryStatus
 import com.example.sms.SendEffect
 import com.example.sms.SimCardInfo
@@ -184,9 +189,13 @@ import com.example.ui.components.ChatWallpaperBackground
 import com.example.ui.components.IosAvatar
 import com.example.ui.components.IosBubbleShape
 import com.example.ui.components.IosInsetDivider
+import com.example.ui.components.ReactionEffectOverlay
 import com.example.ui.components.TapbackBadge
 import com.example.ui.components.formatChatHeaderDate
 import com.example.ui.components.formatShortTime
+import com.example.ui.components.resolveIncomingColors
+import com.example.ui.components.resolveOutgoingAccent
+import com.example.ui.components.resolveOutgoingBrush
 import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalIosColors
 import kotlinx.coroutines.delay
@@ -195,7 +204,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ChatScreen(
     threadId: Long,
@@ -208,6 +217,8 @@ fun ChatScreen(
     initialDraft: String,
     globalBubbleStyle: BubbleStyle,
     threadBubbleOverride: String?,
+    globalIncomingBubbleStyle: IncomingBubbleStyle = IncomingBubbleStyle.DEFAULT,
+    threadIncomingBubbleOverride: String? = null,
     activeSims: List<SimCardInfo>,
     defaultSmsSubId: Int,
     preferredSubId: Int,
@@ -262,6 +273,11 @@ fun ChatScreen(
     var pendingReplyJump by remember(threadId) { mutableStateOf<Triple<Long?, String?, Int>?>(null) }
     var prevReactionsById by remember(threadId) { mutableStateOf<Map<Long, String?>>(emptyMap()) }
     var hasSeededReactions by remember(threadId) { mutableStateOf(false) }
+    var prevOldestId by remember(threadId) { mutableStateOf<Long?>(null) }
+    var prevMsgCount by remember(threadId) { mutableIntStateOf(0) }
+    var reactionEffectEmoji by remember(threadId) { mutableStateOf<String?>(null) }
+    var reactionEffectNonce by remember(threadId) { mutableIntStateOf(0) }
+    var lastLocalReactionKey by remember(threadId) { mutableStateOf<Pair<Long, String>?>(null) }
 
     val contactPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickContact()
@@ -320,21 +336,36 @@ fun ChatScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Only pulse/scroll when a live reaction arrives or changes on an already-seeded chat (never on open or pagination)
+    // Only pulse/scroll/burst when a live reaction arrives or changes on an already-seeded chat (never on open or pagination)
     LaunchedEffect(isLoaded, messages) {
         if (!isLoaded) return@LaunchedEffect
         val currentMap = messages.associate { it.id to it.reactionEmoji }
+        val currentOldestId = messages.firstOrNull()?.id
         if (!hasSeededReactions) {
             if (messages.isEmpty()) {
                 delay(180)
                 if (!hasSeededReactions) {
                     prevReactionsById = emptyMap()
+                    prevOldestId = null
+                    prevMsgCount = 0
                     hasSeededReactions = true
                 }
                 return@LaunchedEffect
             }
             prevReactionsById = currentMap
+            prevOldestId = currentOldestId
+            prevMsgCount = messages.size
             hasSeededReactions = true
+            return@LaunchedEffect
+        }
+        // Re-seed silently when Stage-2 hydration or pagination prepends older history
+        val didPrependOlderHistory = prevMsgCount > 0 &&
+            messages.size > prevMsgCount &&
+            (currentOldestId != prevOldestId || (messages.size - prevMsgCount) >= 4)
+        if (didPrependOlderHistory) {
+            prevReactionsById = currentMap
+            prevOldestId = currentOldestId
+            prevMsgCount = messages.size
             return@LaunchedEffect
         }
         val changedEntry = currentMap.entries.firstOrNull { (id, emoji) ->
@@ -343,6 +374,8 @@ fun ChatScreen(
                 prevReactionsById[id] != emoji
         }
         prevReactionsById = currentMap
+        prevOldestId = currentOldestId
+        prevMsgCount = messages.size
         if (changedEntry != null) {
             val targetIdx = messages.indexOfFirst { it.id == changedEntry.key }
             if (targetIdx >= 0) {
@@ -350,6 +383,13 @@ fun ChatScreen(
                 val isCurrentlyVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == revIdx }
                 pulseTargetId = changedEntry.key
                 pulseNonce += 1
+                val reactedPair = changedEntry.key to (changedEntry.value ?: "")
+                if (lastLocalReactionKey == reactedPair) {
+                    lastLocalReactionKey = null
+                } else {
+                    reactionEffectEmoji = changedEntry.value
+                    reactionEffectNonce += 1
+                }
                 if (!isCurrentlyVisible) {
                     listState.animateScrollToItem(revIdx)
                 }
@@ -498,22 +538,26 @@ fun ChatScreen(
     val timestampRevealPx = remember { Animatable(0f) }
     val maxRevealPx = with(density) { 58.dp.toPx() }
 
-    val effectiveBubbleStyle = when (threadBubbleOverride) {
-        BubbleStyle.SMS_GREEN.key -> BubbleStyle.SMS_GREEN
-        BubbleStyle.IOS_BLUE.key -> BubbleStyle.IOS_BLUE
-        else -> globalBubbleStyle
+    val effectiveBubbleStyle = remember(threadBubbleOverride, globalBubbleStyle) {
+        BubbleStyle.fromKey(threadBubbleOverride ?: globalBubbleStyle.key)
+    }
+    val effectiveIncomingStyle = remember(threadIncomingBubbleOverride, globalIncomingBubbleStyle) {
+        IncomingBubbleStyle.fromKey(threadIncomingBubbleOverride ?: globalIncomingBubbleStyle.key)
     }
     // Mobile carriers cannot receive SMS replies to alphabetic sender IDs like "My_irancel".
     val isSenderIdOnly = remember(address) {
         address.any { it.isLetter() }
     }
 
-    val outgoingBrush = if (effectiveBubbleStyle == BubbleStyle.SMS_GREEN) {
-        Brush.verticalGradient(listOf(colors.accentGreenTop, colors.accentGreen))
-    } else {
-        Brush.verticalGradient(listOf(colors.accentBlueTop, colors.accentBlue))
+    val outgoingBrush = remember(effectiveBubbleStyle, colors) {
+        resolveOutgoingBrush(effectiveBubbleStyle, colors)
     }
-    val sendAccent = if (effectiveBubbleStyle == BubbleStyle.SMS_GREEN) colors.accentGreen else colors.accentBlue
+    val sendAccent = remember(effectiveBubbleStyle, colors) {
+        resolveOutgoingAccent(effectiveBubbleStyle, colors)
+    }
+    val (incomingBubbleBg, incomingBubbleText) = remember(effectiveIncomingStyle, colors) {
+        resolveIncomingColors(effectiveIncomingStyle, colors)
+    }
 
     // With reverseLayout = true the list opens directly at index 0 (newest message) with zero jump!
     // Only glide down when a brand-new message arrives while not searching or paginating older ones.
@@ -750,6 +794,8 @@ fun ChatScreen(
                                     message = msg,
                                     showTail = isLastInGroup,
                                     outgoingBrush = outgoingBrush,
+                                    incomingBubbleBg = incomingBubbleBg,
+                                    incomingBubbleText = incomingBubbleText,
                                     revealFraction = (timestampRevealPx.value / maxRevealPx).coerceIn(0f, 1f),
                                     isLastOutgoing = msg.id == lastOutgoingId,
                                     activeSims = activeSims,
@@ -1527,10 +1573,24 @@ fun ChatScreen(
             if (target != null) {
                 var isExpanded by remember(target.id) { mutableStateOf(false) }
                 var isOverflowing by remember(target.id) { mutableStateOf(false) }
+                var showMoreReactions by remember(target.id) { mutableStateOf(false) }
                 val previewFormatted = remember(target.body) { buildFormattedBubbleText(target.body) }
                 val previewScroll = rememberScrollState()
                 val tailPadStart = if (!target.isOutgoing) 18.dp else 13.dp
                 val tailPadEnd = if (target.isOutgoing) 18.dp else 13.dp
+
+                val handleSelectReaction: (String) -> Unit = { emoji ->
+                    val isRemoving = target.reactionEmoji == emoji
+                    if (!isRemoving) {
+                        lastLocalReactionKey = target.id to emoji
+                        reactionEffectEmoji = emoji
+                        reactionEffectNonce += 1
+                    }
+                    onReactMessage(target, emoji, selectedSubId)
+                    selectedMessageForTapback = null
+                    pulseTargetId = target.id
+                    pulseNonce += 1
+                }
 
                 Box(
                     modifier = Modifier
@@ -1547,11 +1607,11 @@ fun ChatScreen(
                         modifier = Modifier
                             .windowInsetsPadding(WindowInsets.statusBars)
                             .navigationBarsPadding()
-                            .padding(horizontal = 20.dp, vertical = 16.dp)
-                            .widthIn(max = 320.dp),
+                            .padding(horizontal = 16.dp, vertical = 16.dp)
+                            .widthIn(max = 356.dp),
                         horizontalAlignment = if (target.isOutgoing) Alignment.End else Alignment.Start,
                     ) {
-                        // Tapback Emoji Pill
+                        // Tapback Emoji Pill + More Reactions Toggle
                         Surface(
                             modifier = Modifier
                                 .shadow(12.dp, CircleShape)
@@ -1560,27 +1620,87 @@ fun ChatScreen(
                             color = colors.tapbackPillBg,
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 TapbackEmojis.forEach { emoji ->
                                     val isActive = target.reactionEmoji == emoji
                                     Box(
                                         modifier = Modifier
-                                            .size(40.dp)
+                                            .minimumInteractiveComponentSize()
+                                            .size(38.dp)
                                             .clip(CircleShape)
-                                            .background(if (isActive) colors.accentBlue else Color.Transparent)
-                                            .clickable {
-                                                onReactMessage(target, emoji, selectedSubId)
-                                                selectedMessageForTapback = null
-                                                pulseTargetId = target.id
-                                                pulseNonce += 1
-                                            }
+                                            .background(if (isActive) sendAccent else Color.Transparent)
+                                            .clickable { handleSelectReaction(emoji) }
                                             .testTag("tapback_$emoji"),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Text(text = emoji, fontSize = 22.sp)
+                                        Text(text = emoji, fontSize = 21.sp)
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (showMoreReactions) sendAccent
+                                            else if (colors.isDark) Color.White.copy(alpha = 0.12f)
+                                            else colors.searchFieldBg
+                                        )
+                                        .clickable { showMoreReactions = !showMoreReactions }
+                                        .testTag("tapback_more_button"),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = if (showMoreReactions) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = strings.moreReactions,
+                                        tint = if (showMoreReactions) Color.White else colors.secondaryLabel,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        // Expandable full Telegram-style emoji tray
+                        AnimatedVisibility(
+                            visible = showMoreReactions,
+                            enter = fadeIn(tween(140)) + scaleIn(initialScale = 0.92f, animationSpec = spring(dampingRatio = 0.78f)),
+                            exit = fadeOut(tween(100)) + scaleOut(targetScale = 0.94f),
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = colors.tapbackPillBg,
+                                modifier = Modifier
+                                    .padding(top = 8.dp)
+                                    .widthIn(max = 340.dp)
+                                    .shadow(14.dp, RoundedCornerShape(22.dp)),
+                            ) {
+                                FlowRow(
+                                    modifier = Modifier
+                                        .heightIn(max = 220.dp)
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    AllReactionEmojis.forEach { emoji ->
+                                        val isActive = target.reactionEmoji == emoji
+                                        Box(
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                                .background(if (isActive) sendAccent else Color.Transparent)
+                                                .clickable { handleSelectReaction(emoji) }
+                                                .testTag("tapback_all_$emoji"),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(text = emoji, fontSize = 22.sp)
+                                        }
                                     }
                                 }
                             }
@@ -1594,7 +1714,7 @@ fun ChatScreen(
                                 .clip(IosBubbleShape(target.isOutgoing, showTail = true))
                                 .let {
                                     if (target.isOutgoing) it.background(outgoingBrush)
-                                    else it.background(colors.incomingBubble)
+                                    else it.background(incomingBubbleBg)
                                 }
                                 .animateContentSize(
                                     animationSpec = spring(
@@ -1615,7 +1735,7 @@ fun ChatScreen(
                         ) {
                             Text(
                                 text = previewFormatted,
-                                color = if (target.isOutgoing) Color.White else colors.incomingText,
+                                color = if (target.isOutgoing) Color.White else incomingBubbleText,
                                 style = MaterialTheme.typography.bodyLarge.copy(
                                     fontSize = 16.sp,
                                     lineHeight = 22.sp,
@@ -1694,10 +1814,17 @@ fun ChatScreen(
             }
         }
 
-        // Fullscreen Confetti / Hearts effect overlay
+        // Fullscreen Confetti / Hearts send effect overlay
         if (activeEffect == SendEffect.CONFETTI || activeEffect == SendEffect.HEARTS) {
             SendEffectOverlay(effect = activeEffect)
         }
+
+        // Fullscreen Telegram-style emoji burst reaction animation
+        ReactionEffectOverlay(
+            emoji = reactionEffectEmoji,
+            nonce = reactionEffectNonce,
+            liteMode = liteBlurEnabled,
+        )
     }
 
     // Upgraded iOS-style '+' Attachment, Schedule & Quick Replies Sheet
@@ -2287,6 +2414,8 @@ private fun MessageBubbleRow(
     message: SmsMessageItem,
     showTail: Boolean,
     outgoingBrush: Brush,
+    incomingBubbleBg: Color,
+    incomingBubbleText: Color,
     revealFraction: Float,
     isLastOutgoing: Boolean,
     activeSims: List<SimCardInfo>,
@@ -2437,7 +2566,7 @@ private fun MessageBubbleRow(
                     val standaloneLocation = remember(cleanedSingle) {
                         parseStandaloneLocationLink(cleanedSingle)
                     }
-                    val textColor = (if (message.isOutgoing) Color.White else colors.incomingText).copy(alpha = contentAlpha)
+                    val textColor = (if (message.isOutgoing) Color.White else incomingBubbleText).copy(alpha = contentAlpha)
                     val linkColor = if (message.isOutgoing) Color.White else colors.accentBlue
                     val glowTint = if (message.isOutgoing) Color.White else colors.accentBlue
 
@@ -2446,7 +2575,7 @@ private fun MessageBubbleRow(
                             .clip(bubbleShape)
                             .let {
                                 if (message.isOutgoing) it.background(outgoingBrush)
-                                else it.background(colors.incomingBubble)
+                                else it.background(incomingBubbleBg)
                             }
                             .let {
                                 if (pulseGlow.value > 0.01f) {

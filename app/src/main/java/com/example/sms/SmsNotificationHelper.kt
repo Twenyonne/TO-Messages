@@ -97,7 +97,7 @@ object SmsNotificationHelper {
         )
 
         val replyAction = NotificationCompat.Action.Builder(
-            R.drawable.ic_launcher_foreground,
+            R.drawable.ic_stat_message,
             context.getString(R.string.action_reply),
             replyPending,
         ).addRemoteInput(remoteInput).build()
@@ -117,7 +117,7 @@ object SmsNotificationHelper {
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID_SMS)
             .setSmallIcon(R.drawable.ic_stat_message)
-            .setColor(0xFF007AFF.toInt())
+            .setColor(0xFF14A892.toInt())
             .setContentTitle(senderName.ifBlank { address })
             .setContentText(body)
             .setStyle(style)

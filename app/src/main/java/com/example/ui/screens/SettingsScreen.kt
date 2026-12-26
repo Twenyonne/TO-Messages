@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.SimCard
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -69,12 +70,19 @@ import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.data.AppPreferences
 import com.example.data.BubbleStyle
+import com.example.data.IncomingBubbleStyle
 import com.example.data.ReceiveChime
+import com.example.ui.components.ChatBackgroundPickerRow
+import com.example.ui.components.IncomingBubbleSwatchRow
 import com.example.ui.components.IosGroupedSection
 import com.example.ui.components.IosInsetDivider
 import com.example.ui.components.IosSwitch
+import com.example.ui.components.OutgoingBubbleSwatchRow
+import com.example.ui.components.resolveIncomingColors
+import com.example.ui.components.resolveOutgoingAccent
 import com.example.ui.theme.AppLanguage
 import com.example.ui.theme.AppThemeMode
+import com.example.ui.theme.LocalAppLanguage
 import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalIosColors
 import com.example.update.UpdateCheckResult
@@ -89,6 +97,7 @@ fun SettingsScreen(
     onLanguageChange: (AppLanguage) -> Unit,
     onThemeModeChange: (AppThemeMode) -> Unit,
     onBubbleStyleChange: (BubbleStyle) -> Unit,
+    onIncomingBubbleStyleChange: (IncomingBubbleStyle) -> Unit = {},
     onSoundsEnabledChange: (Boolean) -> Unit,
     onHapticsEnabledChange: (Boolean) -> Unit,
     onReceiveChimeChange: (ReceiveChime) -> Unit,
@@ -101,12 +110,14 @@ fun SettingsScreen(
     onSendReactionsAsSmsChange: (Boolean) -> Unit,
     onIncludeReplyQuoteSmsChange: (Boolean) -> Unit,
     onLiteBlurChange: (Boolean) -> Unit = {},
+    onDefaultChatBackgroundChange: (String) -> Unit = {},
     onBack: () -> Unit,
 ) {
     BackHandler { onBack() }
 
     val colors = LocalIosColors.current
     val strings = LocalAppStrings.current
+    val language = LocalAppLanguage.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -372,21 +383,79 @@ fun SettingsScreen(
                     }
                     IosInsetDivider(startPadding = 58.dp)
 
-                    // Bubble Style
-                    CheckRow(
-                        label = strings.imessageBlue,
-                        selected = preferences.bubbleStyle == BubbleStyle.IOS_BLUE,
-                        dotColor = colors.accentBlue,
-                        onClick = { onBubbleStyleChange(BubbleStyle.IOS_BLUE) },
-                        testTag = "bubble_blue",
+                    // Bubble Colors (My Messages + Incoming Messages)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SettingsBadgeIcon(icon = Icons.Rounded.ChatBubbleOutline, bg = resolveOutgoingAccent(preferences.bubbleStyle, colors))
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = strings.myBubbleColor,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = colors.label,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    OutgoingBubbleSwatchRow(
+                        selectedStyle = preferences.bubbleStyle,
+                        language = language,
+                        onSelect = onBubbleStyleChange,
+                        tagPrefix = "global_outgoing",
                     )
                     IosInsetDivider(startPadding = 58.dp)
-                    CheckRow(
-                        label = strings.classicSmsGreen,
-                        selected = preferences.bubbleStyle == BubbleStyle.SMS_GREEN,
-                        dotColor = colors.accentGreen,
-                        onClick = { onBubbleStyleChange(BubbleStyle.SMS_GREEN) },
-                        testTag = "bubble_green",
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SettingsBadgeIcon(icon = Icons.Rounded.ChatBubbleOutline, bg = Color(0xFF6366F1))
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = strings.incomingBubbleColor,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = colors.label,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    IncomingBubbleSwatchRow(
+                        selectedStyle = preferences.incomingBubbleStyle,
+                        language = language,
+                        onSelect = onIncomingBubbleStyleChange,
+                        tagPrefix = "global_incoming",
+                    )
+                    IosInsetDivider(startPadding = 58.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SettingsBadgeIcon(icon = Icons.Rounded.Wallpaper, bg = Color(0xFF30B0C7))
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.chatBackground,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = colors.label,
+                            )
+                            Text(
+                                text = strings.globalChatBackgroundHint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.secondaryLabel,
+                            )
+                        }
+                    }
+                    ChatBackgroundPickerRow(
+                        selectedKey = preferences.defaultChatBackgroundKey,
+                        outgoingBubbleColor = resolveOutgoingAccent(preferences.bubbleStyle, colors),
+                        incomingBubbleColor = resolveIncomingColors(preferences.incomingBubbleStyle, colors).first,
+                        language = language,
+                        onSelect = onDefaultChatBackgroundChange,
+                        tagPrefix = "global_wallpaper",
                     )
                     IosInsetDivider(startPadding = 58.dp)
                     Row(
@@ -728,38 +797,6 @@ private fun SettingsBadgeIcon(icon: ImageVector, bg: Color) {
         contentAlignment = Alignment.Center,
     ) {
         Icon(imageVector = icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-    }
-}
-
-@Composable
-private fun CheckRow(
-    label: String,
-    selected: Boolean,
-    dotColor: Color,
-    onClick: () -> Unit,
-    testTag: String,
-) {
-    val colors = LocalIosColors.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 13.dp)
-            .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Spacer(Modifier.width(4.dp))
-        Box(
-            modifier = Modifier
-                .size(22.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(dotColor),
-        )
-        Spacer(Modifier.width(16.dp))
-        Text(label, style = MaterialTheme.typography.bodyLarge, color = colors.label, modifier = Modifier.weight(1f))
-        if (selected) {
-            Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.accentBlue, modifier = Modifier.size(20.dp))
-        }
     }
 }
 
