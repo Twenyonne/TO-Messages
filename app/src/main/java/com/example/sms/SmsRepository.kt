@@ -121,6 +121,7 @@ class SmsRepository(
             return@withContext emptyList()
         }
 
+        val bulkContacts = loadAllContactsBySuffix()
         val map = LinkedHashMap<Long, RawConversationBuilder>()
         val projection = arrayOf(
             Telephony.Sms.THREAD_ID,
@@ -157,7 +158,8 @@ class SmsRepository(
 
                     val existing = map[threadId]
                     if (existing == null) {
-                        val contact = lookupContact(address)
+                        val key = normalizePhoneKey(address)
+                        val contact = if (key.length >= 6) bulkContacts[key] else null
                         map[threadId] = RawConversationBuilder(
                             threadId = threadId,
                             address = address.ifBlank { unknownLabel },
@@ -168,6 +170,7 @@ class SmsRepository(
                             unreadCount = if (!isRead && type == Telephony.Sms.MESSAGE_TYPE_INBOX) 1 else 0,
                             lastMessageOutgoing = type != Telephony.Sms.MESSAGE_TYPE_INBOX,
                             colorIndex = abs((address.ifBlank { threadId.toString() }).hashCode()) % AvatarPalette.size,
+                            isKnownContact = contact != null,
                         )
                     } else if (!isRead && type == Telephony.Sms.MESSAGE_TYPE_INBOX) {
                         existing.unreadCount += 1
@@ -179,6 +182,41 @@ class SmsRepository(
         }
 
         map.values.map { it.build() }
+    }
+
+    private fun normalizePhoneKey(raw: String): String {
+        val digits = raw.filter { it.isDigit() }
+        return if (digits.length > 9) digits.takeLast(9) else digits
+    }
+
+    private fun loadAllContactsBySuffix(): Map<String, ContactInfo> {
+        if (!hasContactsPermission()) return emptyMap()
+        val map = HashMap<String, ContactInfo>(256)
+        try {
+            resolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER,
+                    ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI,
+                ),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val name = cursor.getString(0).orEmpty()
+                    val num = cursor.getString(1).orEmpty()
+                    val photo = cursor.getString(2)
+                    val key = normalizePhoneKey(num)
+                    if (key.length >= 6 && name.isNotBlank() && !map.containsKey(key)) {
+                        map[key] = ContactInfo(name = name, phoneNumber = num, photoUri = photo)
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return map
     }
 
     suspend fun loadMessagesForThread(threadId: Long): List<RawSmsMessage> = withContext(Dispatchers.IO) {
@@ -518,19 +556,25 @@ class SmsRepository(
         }
     }
 
-    suspend fun markMessageStatus(messageId: Long, type: Int, status: Int) = withContext(Dispatchers.IO) {
+    suspend fun markMessageStatus(
+        messageId: Long,
+        type: Int,
+        status: Int,
+        preserveDelivered: Boolean = false,
+    ) = withContext(Dispatchers.IO) {
         if (messageId <= 0L || !isDefaultSmsApp()) return@withContext
         try {
+            val uri = ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, messageId)
+            val selection = if (preserveDelivered) {
+                "${Telephony.Sms.STATUS} != ${Telephony.Sms.STATUS_COMPLETE}"
+            } else {
+                null
+            }
             val values = ContentValues().apply {
                 put(Telephony.Sms.TYPE, type)
                 put(Telephony.Sms.STATUS, status)
             }
-            resolver.update(
-                ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, messageId),
-                values,
-                null,
-                null,
-            )
+            resolver.update(uri, values, selection, null)
         } catch (_: Exception) {
         }
     }
@@ -640,6 +684,7 @@ class SmsRepository(
         val unreadCount: Int,
         val lastMessageOutgoing: Boolean,
         val colorIndex: Int,
+        val isKnownContact: Boolean,
     )
 
     private data class RawConversationBuilder(
@@ -652,6 +697,7 @@ class SmsRepository(
         var unreadCount: Int,
         val lastMessageOutgoing: Boolean,
         val colorIndex: Int,
+        val isKnownContact: Boolean,
     ) {
         fun build() = RawConversation(
             threadId = threadId,
@@ -663,6 +709,7 @@ class SmsRepository(
             unreadCount = unreadCount,
             lastMessageOutgoing = lastMessageOutgoing,
             colorIndex = colorIndex,
+            isKnownContact = isKnownContact,
         )
     }
 

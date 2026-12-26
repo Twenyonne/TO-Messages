@@ -87,12 +87,14 @@ import com.example.ui.viewmodel.ConversationFilter
 @Composable
 fun ConversationsScreen(
     conversations: List<ConversationItem>,
+    isLoaded: Boolean,
     searchQuery: String,
     filter: ConversationFilter,
     hasSmsPermissions: Boolean,
     isDefaultSmsApp: Boolean,
     onSearchChange: (String) -> Unit,
     onFilterChange: (ConversationFilter) -> Unit,
+    onOpenFilters: () -> Unit,
     onConversationClick: (ConversationItem) -> Unit,
     onNewMessage: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -119,7 +121,13 @@ fun ConversationsScreen(
     val filteredConversations = remember(conversations, searchQuery, filter) {
         val q = searchQuery.trim().lowercase()
         conversations.filter { item ->
-            val matchesFilter = filter == ConversationFilter.ALL || item.unreadCount > 0
+            val matchesFilter = when (filter) {
+                ConversationFilter.ALL -> true
+                ConversationFilter.UNREAD -> item.unreadCount > 0
+                ConversationFilter.KNOWN -> item.isKnownContact
+                ConversationFilter.UNKNOWN -> !item.isKnownContact
+                ConversationFilter.PINNED -> item.isPinned
+            }
             val matchesQuery = q.isEmpty() ||
                 item.displayName.lowercase().contains(q) ||
                 item.address.lowercase().contains(q) ||
@@ -166,24 +174,47 @@ fun ConversationsScreen(
                         .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(
-                        onClick = {
-                            if (isEditMode) {
+                    if (isEditMode) {
+                        TextButton(
+                            onClick = {
                                 isEditMode = false
                                 selectedIds = emptySet()
-                            } else {
-                                isEditMode = true
-                            }
-                        },
-                        modifier = Modifier.testTag("edit_button"),
-                    ) {
-                        Text(
-                            text = if (isEditMode) strings.done else strings.edit,
-                            color = colors.accentBlue,
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = if (isEditMode) FontWeight.SemiBold else FontWeight.Normal
-                            ),
-                        )
+                            },
+                            modifier = Modifier.testTag("edit_button"),
+                        ) {
+                            Text(
+                                text = strings.done,
+                                color = colors.accentBlue,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            )
+                        }
+                    } else {
+                        TextButton(
+                            onClick = onOpenFilters,
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier.testTag("filters_button"),
+                        ) {
+                            Text(
+                                text = strings.filtersTitle,
+                                color = colors.accentBlue,
+                                maxLines = 1,
+                                softWrap = false,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
+                            )
+                        }
+                        TextButton(
+                            onClick = { isEditMode = true },
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier.testTag("edit_button"),
+                        ) {
+                            Text(
+                                text = strings.edit,
+                                color = colors.accentBlue,
+                                maxLines = 1,
+                                softWrap = false,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
+                            )
+                        }
                     }
 
                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -196,6 +227,8 @@ fun ConversationsScreen(
                                 text = strings.messages,
                                 style = MaterialTheme.typography.titleMedium,
                                 color = colors.label,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -255,33 +288,31 @@ fun ConversationsScreen(
                             onQueryChange = onSearchChange,
                         )
                         Spacer(Modifier.height(10.dp))
-                        // Segmented All / Unread filter
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(colors.searchFieldBg)
-                                .padding(2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        // Horizontal scrollable iOS filter pills (matching dark-three reference)
+                        val unreadTotal = conversations.count { it.unreadCount > 0 }
+                        val pillSpecs = listOf(
+                            Triple(ConversationFilter.ALL, strings.allFilter, "filter_all"),
+                            Triple(
+                                ConversationFilter.UNREAD,
+                                if (unreadTotal > 0) "${strings.unreadFilter} ($unreadTotal)" else strings.unreadFilter,
+                                "filter_unread",
+                            ),
+                            Triple(ConversationFilter.KNOWN, strings.knownFilter, "filter_known"),
+                            Triple(ConversationFilter.UNKNOWN, strings.unknownFilter, "filter_unknown"),
+                            Triple(ConversationFilter.PINNED, strings.pinnedFilter, "filter_pinned"),
+                        )
+                        androidx.compose.foundation.lazy.LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            FilterPill(
-                                label = strings.allFilter,
-                                selected = filter == ConversationFilter.ALL,
-                                onClick = { onFilterChange(ConversationFilter.ALL) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("filter_all"),
-                            )
-                            val unreadTotal = conversations.count { it.unreadCount > 0 }
-                            val unreadLabel = if (unreadTotal > 0) "${strings.unreadFilter} ($unreadTotal)" else strings.unreadFilter
-                            FilterPill(
-                                label = unreadLabel,
-                                selected = filter == ConversationFilter.UNREAD,
-                                onClick = { onFilterChange(ConversationFilter.UNREAD) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("filter_unread"),
-                            )
+                            items(pillSpecs, key = { it.third }) { (f, label, tag) ->
+                                FilterPill(
+                                    label = label,
+                                    selected = filter == f,
+                                    onClick = { onFilterChange(f) },
+                                    modifier = Modifier.testTag(tag),
+                                )
+                            }
                         }
                         Spacer(Modifier.height(8.dp))
                     }
@@ -329,8 +360,26 @@ fun ConversationsScreen(
                     }
                 }
 
-                // Empty State
-                if (listItems.isEmpty() && pinnedItems.isEmpty()) {
+                // Loading indicator on first fetch (never flashes "No Messages Yet"!)
+                if (!isLoaded && listItems.isEmpty() && pinnedItems.isEmpty()) {
+                    item(key = "loading") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 80.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            androidx.compose.material3.CircularProgressIndicator(
+                                color = colors.secondaryLabel,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(26.dp),
+                            )
+                        }
+                    }
+                }
+
+                // Empty State (shown ONLY after SMS database finishes loading!)
+                if (isLoaded && listItems.isEmpty() && pinnedItems.isEmpty()) {
                     item(key = "empty") {
                         Column(
                             modifier = Modifier
@@ -559,12 +608,18 @@ private fun FilterPill(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalIosColors.current
+    val bg = when {
+        selected && colors.isDark -> colors.accentBlue
+        selected -> colors.accentBlue
+        else -> colors.searchFieldBg
+    }
     Box(
         modifier = modifier
             .height(32.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) colors.cardBackground else Color.Transparent)
-            .clickable(onClick = onClick),
+            .clip(CircleShape)
+            .background(bg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -573,7 +628,7 @@ private fun FilterPill(
                 fontSize = 13.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             ),
-            color = if (selected) colors.label else colors.secondaryLabel,
+            color = if (selected) Color.White else colors.label.copy(alpha = 0.85f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

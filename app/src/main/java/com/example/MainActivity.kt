@@ -23,6 +23,7 @@ import com.example.sms.SmsNotificationHelper
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.ContactInfoScreen
 import com.example.ui.screens.ConversationsScreen
+import com.example.ui.screens.FiltersScreen
 import com.example.ui.screens.NewMessageScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.TOMessagesTheme
@@ -59,6 +60,8 @@ class MainActivity : ComponentActivity() {
             val contactResults by vm.contactSearchResults.collectAsStateWithLifecycle()
             val activeEffect by vm.activeEffect.collectAsStateWithLifecycle()
             val sendError by vm.sendError.collectAsStateWithLifecycle()
+            val isConversationsLoaded by vm.isConversationsLoaded.collectAsStateWithLifecycle()
+            val isMessagesLoaded by vm.isMessagesLoaded.collectAsStateWithLifecycle()
 
             val permissionsLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -127,12 +130,14 @@ class MainActivity : ComponentActivity() {
                         is AppScreen.Conversations -> {
                             ConversationsScreen(
                                 conversations = conversations,
+                                isLoaded = isConversationsLoaded,
                                 searchQuery = searchQuery,
                                 filter = filter,
                                 hasSmsPermissions = hasSmsPerms,
                                 isDefaultSmsApp = isDefaultSms,
                                 onSearchChange = vm::setSearchQuery,
                                 onFilterChange = vm::setFilter,
+                                onOpenFilters = vm::openFilters,
                                 onConversationClick = { item ->
                                     vm.openConversation(item.threadId, item.address, item.displayName, context)
                                 },
@@ -148,6 +153,15 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
+                        is AppScreen.Filters -> {
+                            FiltersScreen(
+                                conversations = conversations,
+                                onSelectFilter = vm::selectFilterFromHub,
+                                onOpenSettings = vm::openSettings,
+                                onBack = vm::navigateBack,
+                            )
+                        }
+
                         is AppScreen.Chat -> {
                             val convo = conversations.firstOrNull { it.threadId == current.threadId }
                             ChatScreen(
@@ -157,6 +171,7 @@ class MainActivity : ComponentActivity() {
                                 photoUri = convo?.photoUri,
                                 colorIndex = convo?.colorIndex ?: kotlin.math.abs(current.address.hashCode()),
                                 messages = activeMessages,
+                                isLoaded = isMessagesLoaded,
                                 initialDraft = activeThreadMeta?.draftText ?: convo?.draftText.orEmpty(),
                                 globalBubbleStyle = prefs.bubbleStyle,
                                 threadBubbleOverride = activeThreadMeta?.bubbleStyleOverride ?: convo?.bubbleStyleOverride,
@@ -247,7 +262,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        com.example.sms.ActiveChatTracker.isAppInForeground = true
         vmRef?.refreshPermissionsAndRole()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        com.example.sms.ActiveChatTracker.isAppInForeground = false
     }
 
     override fun onNewIntent(intent: Intent) {

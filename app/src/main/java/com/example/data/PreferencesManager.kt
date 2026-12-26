@@ -22,7 +22,7 @@ enum class ReceiveChime(val key: String) {
 data class AppPreferences(
     val language: AppLanguage = AppLanguage.ENGLISH,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
-    val bubbleStyle: BubbleStyle = BubbleStyle.IOS_BLUE,
+    val bubbleStyle: BubbleStyle = BubbleStyle.SMS_GREEN,
     val soundsEnabled: Boolean = true,
     val hapticsEnabled: Boolean = true,
     val receiveChime: ReceiveChime = ReceiveChime.TRI_TONE,
@@ -40,12 +40,12 @@ class PreferencesManager(context: Context) {
     private fun load(): AppPreferences {
         val langCode = prefs.getString(KEY_LANGUAGE, AppLanguage.ENGLISH.code)
         val themeStr = prefs.getString(KEY_THEME, AppThemeMode.SYSTEM.name)
-        val bubbleStr = prefs.getString(KEY_BUBBLE_STYLE, BubbleStyle.IOS_BLUE.key)
+        val bubbleStr = prefs.getString(KEY_BUBBLE_STYLE, BubbleStyle.SMS_GREEN.key)
         val chimeStr = prefs.getString(KEY_RECEIVE_CHIME, ReceiveChime.TRI_TONE.key)
         return AppPreferences(
             language = AppLanguage.entries.firstOrNull { it.code == langCode } ?: AppLanguage.ENGLISH,
             themeMode = AppThemeMode.entries.firstOrNull { it.name == themeStr } ?: AppThemeMode.SYSTEM,
-            bubbleStyle = BubbleStyle.entries.firstOrNull { it.key == bubbleStr } ?: BubbleStyle.IOS_BLUE,
+            bubbleStyle = BubbleStyle.entries.firstOrNull { it.key == bubbleStr } ?: BubbleStyle.SMS_GREEN,
             soundsEnabled = prefs.getBoolean(KEY_SOUNDS_ENABLED, true),
             hapticsEnabled = prefs.getBoolean(KEY_HAPTICS_ENABLED, true),
             receiveChime = ReceiveChime.entries.firstOrNull { it.key == chimeStr } ?: ReceiveChime.TRI_TONE,

@@ -26,6 +26,7 @@ class SoundManager(
     private val sendId: Int
     private val triToneId: Int
     private val crystalNoteId: Int
+    private val receivedInChatId: Int
     private val auroraId: Int
     private val tapbackId: Int
 
@@ -47,6 +48,7 @@ class SoundManager(
         sendId = soundPool.load(appContext, R.raw.snd_send_whoosh, 1)
         triToneId = soundPool.load(appContext, R.raw.snd_receive_chime, 1)
         crystalNoteId = soundPool.load(appContext, R.raw.snd_note_ding, 1)
+        receivedInChatId = soundPool.load(appContext, R.raw.snd_received_in_chat, 1)
         auroraId = soundPool.load(appContext, R.raw.snd_aurora_chime, 1)
         tapbackId = soundPool.load(appContext, R.raw.snd_tapback_pop, 1)
     }
@@ -56,7 +58,12 @@ class SoundManager(
         if (!prefs.soundsEnabled) return
         val customUri = prefs.customSendSoundUri
         if (customUri != null && playCustomUri(customUri)) return
-        playOrFallback(sendId, R.raw.snd_send_whoosh, 0.92f)
+        playOrFallback(sendId, R.raw.snd_send_whoosh, 1.0f)
+    }
+
+    fun playReceivedInChatSound() {
+        if (!preferencesManager.preferences.value.soundsEnabled) return
+        playOrFallback(receivedInChatId, R.raw.snd_received_in_chat, 1.0f)
     }
 
     fun playReceiveSound(overrideChime: ReceiveChime? = null) {
@@ -72,12 +79,12 @@ class SoundManager(
             ReceiveChime.CRYSTAL_NOTE -> crystalNoteId to R.raw.snd_note_ding
             ReceiveChime.AURORA -> auroraId to R.raw.snd_aurora_chime
         }
-        playOrFallback(stream, rawRes, 0.95f)
+        playOrFallback(stream, rawRes, 1.0f)
     }
 
     fun playTapbackPop() {
         if (!preferencesManager.preferences.value.soundsEnabled) return
-        playOrFallback(tapbackId, R.raw.snd_tapback_pop, 0.78f)
+        playOrFallback(tapbackId, R.raw.snd_tapback_pop, 0.85f)
     }
 
     private fun playOrFallback(sampleId: Int, rawResId: Int, volume: Float) {
@@ -85,7 +92,6 @@ class SoundManager(
             val result = soundPool.play(sampleId, volume, volume, 1, 0, 1.0f)
             if (result != 0) return
         }
-        // Fallback ensures incoming chimes still play on cold background starts before SoundPool finishes loading.
         playRawResource(rawResId, volume)
     }
 

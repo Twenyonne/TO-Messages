@@ -58,6 +58,7 @@ data class ConversationItem(
     val preferredSubId: Int,
     val lastMessageOutgoing: Boolean,
     val colorIndex: Int,
+    val isKnownContact: Boolean = false,
 )
 
 @Immutable

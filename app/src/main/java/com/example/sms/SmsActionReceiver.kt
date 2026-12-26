@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.provider.Telephony
+import android.util.Log
 import androidx.core.app.RemoteInput
 import com.example.TOMessagesApp
 import kotlinx.coroutines.CoroutineScope
@@ -14,39 +15,55 @@ import kotlinx.coroutines.launch
 
 class SmsActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        // CRITICAL: Capture resultCode synchronously on onReceive thread BEFORE goAsync()/coroutine!
+        // Reading resultCode inside Dispatchers.IO can return 0 (RESULT_CANCELED), falsely marking
+        // successfully delivered SMS messages as "Not Delivered".
+        val action = intent.action
+        val capturedResultCode = resultCode
+        val messageId = intent.getLongExtra(EXTRA_MESSAGE_ID, -1L)
+        val errExtra = intent.getIntExtra("errorCode", 0)
+        val threadId = intent.getLongExtra(SmsNotificationHelper.EXTRA_THREAD_ID, -1L)
+        val address = intent.getStringExtra(SmsNotificationHelper.EXTRA_ADDRESS).orEmpty()
+        val replyText = if (action == ACTION_DIRECT_REPLY) {
+            RemoteInput.getResultsFromIntent(intent)
+                ?.getCharSequence(SmsNotificationHelper.KEY_TEXT_REPLY)
+                ?.toString()
+                ?.trim()
+                .orEmpty()
+        } else ""
+
         val app = context.applicationContext as TOMessagesApp
         val repo = app.container.smsRepository
         val pendingResult = goAsync()
 
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                when (intent.action) {
+                when (action) {
                     ACTION_SMS_SENT -> {
-                        val messageId = intent.getLongExtra(EXTRA_MESSAGE_ID, -1L)
-                        if (resultCode == Activity.RESULT_OK) {
+                        if (capturedResultCode == Activity.RESULT_OK) {
                             repo.markMessageStatus(
                                 messageId = messageId,
                                 type = Telephony.Sms.MESSAGE_TYPE_SENT,
                                 status = Telephony.Sms.STATUS_NONE,
+                                preserveDelivered = true,
                             )
                         } else {
-                            val errExtra = intent.getIntExtra("errorCode", 0)
-                            val encoded = ((errExtra and 0xFFFF) shl 8) or (resultCode and 0xFF)
-                            android.util.Log.w(
+                            val encoded = ((errExtra and 0xFFFF) shl 8) or (capturedResultCode and 0xFF)
+                            Log.w(
                                 "SmsActionReceiver",
-                                "SMS failed id=$messageId resultCode=$resultCode errorCode=$errExtra"
+                                "SMS failed id=$messageId resultCode=$capturedResultCode errorCode=$errExtra"
                             )
                             repo.markMessageStatus(
                                 messageId = messageId,
                                 type = Telephony.Sms.MESSAGE_TYPE_FAILED,
                                 status = encoded,
+                                preserveDelivered = true,
                             )
                         }
                     }
 
                     ACTION_SMS_DELIVERED -> {
-                        val messageId = intent.getLongExtra(EXTRA_MESSAGE_ID, -1L)
-                        if (resultCode == Activity.RESULT_OK) {
+                        if (capturedResultCode == Activity.RESULT_OK) {
                             repo.markMessageStatus(
                                 messageId = messageId,
                                 type = Telephony.Sms.MESSAGE_TYPE_SENT,
@@ -56,7 +73,6 @@ class SmsActionReceiver : BroadcastReceiver() {
                     }
 
                     ACTION_MARK_READ -> {
-                        val threadId = intent.getLongExtra(SmsNotificationHelper.EXTRA_THREAD_ID, -1L)
                         if (threadId >= 0L) {
                             repo.markThreadRead(threadId, true)
                             SmsNotificationHelper.cancelNotification(context, threadId)
@@ -64,13 +80,6 @@ class SmsActionReceiver : BroadcastReceiver() {
                     }
 
                     ACTION_DIRECT_REPLY -> {
-                        val threadId = intent.getLongExtra(SmsNotificationHelper.EXTRA_THREAD_ID, -1L)
-                        val address = intent.getStringExtra(SmsNotificationHelper.EXTRA_ADDRESS).orEmpty()
-                        val replyText = RemoteInput.getResultsFromIntent(intent)
-                            ?.getCharSequence(SmsNotificationHelper.KEY_TEXT_REPLY)
-                            ?.toString()
-                            ?.trim()
-                            .orEmpty()
                         if (address.isNotBlank() && replyText.isNotBlank()) {
                             repo.sendSms(address, replyText)
                             app.container.soundManager.playSendSound()

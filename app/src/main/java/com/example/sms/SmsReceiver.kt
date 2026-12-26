@@ -39,14 +39,19 @@ class SmsReceiver : BroadcastReceiver() {
                     val displayName = contact?.name?.takeIf { it.isNotBlank() } ?: address
 
                     if (!isMuted) {
-                        soundManager.playReceiveSound()
-                        SmsNotificationHelper.showIncomingNotification(
-                            context = context.applicationContext,
-                            threadId = threadId,
-                            address = address,
-                            senderName = displayName,
-                            body = body,
-                        )
+                        if (ActiveChatTracker.isViewingThread(threadId)) {
+                            repo.markThreadRead(threadId, true)
+                            soundManager.playReceivedInChatSound()
+                        } else {
+                            soundManager.playReceiveSound()
+                            SmsNotificationHelper.showIncomingNotification(
+                                context = context.applicationContext,
+                                threadId = threadId,
+                                address = address,
+                                senderName = displayName,
+                                body = body,
+                            )
+                        }
                     }
                 }
             } finally {

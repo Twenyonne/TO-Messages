@@ -32,13 +32,14 @@ import kotlinx.coroutines.launch
 
 sealed interface AppScreen {
     data object Conversations : AppScreen
+    data object Filters : AppScreen
     data class Chat(val threadId: Long, val address: String, val initialName: String? = null) : AppScreen
     data object NewMessage : AppScreen
     data class ContactInfoView(val threadId: Long, val address: String) : AppScreen
     data object Settings : AppScreen
 }
 
-enum class ConversationFilter { ALL, UNREAD }
+enum class ConversationFilter { ALL, UNREAD, KNOWN, UNKNOWN, PINNED }
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MessagesViewModel(
@@ -91,6 +92,12 @@ class MessagesViewModel(
     private val _sendError = MutableStateFlow<String?>(null)
     val sendError: StateFlow<String?> = _sendError.asStateFlow()
 
+    private val _isConversationsLoaded = MutableStateFlow(false)
+    val isConversationsLoaded: StateFlow<Boolean> = _isConversationsLoaded.asStateFlow()
+
+    private val _isMessagesLoaded = MutableStateFlow(false)
+    val isMessagesLoaded: StateFlow<Boolean> = _isMessagesLoaded.asStateFlow()
+
     private val smsSignal = combine(
         smsRepo.observeSmsChanges(),
         _refreshTick,
@@ -103,7 +110,9 @@ class MessagesViewModel(
         preferences,
     ) { _, _, prefs ->
         val unknown = if (prefs.language == AppLanguage.PERSIAN) "ناشناس" else "Unknown"
-        smsRepo.loadRawConversations(unknown)
+        val loaded = smsRepo.loadRawConversations(unknown)
+        _isConversationsLoaded.value = true
+        loaded
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val conversations: StateFlow<List<ConversationItem>> = combine(
@@ -129,6 +138,7 @@ class MessagesViewModel(
                 preferredSubId = meta?.preferredSubId ?: -1,
                 lastMessageOutgoing = raw.lastMessageOutgoing,
                 colorIndex = raw.colorIndex,
+                isKnownContact = raw.isKnownContact,
             )
         }.sortedWith(
             compareByDescending<ConversationItem> { it.isPinned }
@@ -141,8 +151,14 @@ class MessagesViewModel(
         _activeThreadId,
         smsSignal,
     ) { threadId, _ ->
-        if (threadId == null || threadId <= 0L) emptyList()
-        else smsRepo.loadMessagesForThread(threadId)
+        if (threadId == null || threadId <= 0L) {
+            _isMessagesLoaded.value = true
+            emptyList()
+        } else {
+            val list = smsRepo.loadMessagesForThread(threadId)
+            _isMessagesLoaded.value = true
+            list
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val activeMetaMessages: StateFlow<List<MessageMetaEntity>> = _activeThreadId
@@ -202,7 +218,11 @@ class MessagesViewModel(
     }
 
     fun openConversation(threadId: Long, address: String, initialName: String? = null, context: android.content.Context) {
+        if (_activeThreadId.value != threadId) {
+            _isMessagesLoaded.value = false
+        }
         _activeThreadId.value = threadId
+        com.example.sms.ActiveChatTracker.activeThreadId = threadId
         _screenStack.value = listOf(AppScreen.Conversations, AppScreen.Chat(threadId, address, initialName))
         hapticManager.tapLight()
         viewModelScope.launch {
@@ -210,6 +230,17 @@ class MessagesViewModel(
             SmsNotificationHelper.cancelNotification(context, threadId)
             _refreshTick.value += 1
         }
+    }
+
+    fun openFilters() {
+        _screenStack.value = _screenStack.value + AppScreen.Filters
+        hapticManager.tapLight()
+    }
+
+    fun selectFilterFromHub(newFilter: ConversationFilter) {
+        _filter.value = newFilter
+        _screenStack.value = listOf(AppScreen.Conversations)
+        hapticManager.tapLight()
     }
 
     fun openConversationByAddress(address: String, initialName: String? = null, context: android.content.Context) {
@@ -244,6 +275,7 @@ class MessagesViewModel(
             _screenStack.value = updated
             if (updated.lastOrNull() is AppScreen.Conversations) {
                 _activeThreadId.value = null
+                com.example.sms.ActiveChatTracker.activeThreadId = null
             }
         }
     }
@@ -347,6 +379,7 @@ class MessagesViewModel(
             _refreshTick.value += 1
             if (returnHome) {
                 _activeThreadId.value = null
+                com.example.sms.ActiveChatTracker.activeThreadId = null
                 _screenStack.value = listOf(AppScreen.Conversations)
             }
         }

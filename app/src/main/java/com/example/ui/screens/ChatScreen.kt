@@ -135,6 +135,7 @@ fun ChatScreen(
     photoUri: String?,
     colorIndex: Int,
     messages: List<SmsMessageItem>,
+    isLoaded: Boolean,
     initialDraft: String,
     globalBubbleStyle: BubbleStyle,
     threadBubbleOverride: String?,
@@ -347,7 +348,15 @@ fun ChatScreen(
                         )
                     },
             ) {
-                if (messages.isEmpty()) {
+                if (!isLoaded && messages.isEmpty()) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        color = colors.secondaryLabel,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(26.dp),
+                    )
+                } else if (messages.isEmpty()) {
                     Column(
                         modifier = Modifier
                             .align(Alignment.Center)
@@ -393,15 +402,27 @@ fun ChatScreen(
                                 (msg.timestamp - prev.timestamp) > 5 * 60_000L
 
                             if (showDateSeparator) {
-                                Text(
-                                    text = formatChatHeaderDate(msg.timestamp, strings),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                    color = colors.secondaryLabel,
-                                    textAlign = TextAlign.Center,
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(top = if (index == 0) 2.dp else 14.dp, bottom = 10.dp),
-                                )
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    if (index == 0) {
+                                        Text(
+                                            text = strings.textMessageHeader,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = colors.secondaryLabel.copy(alpha = 0.85f),
+                                        )
+                                        Spacer(Modifier.height(1.dp))
+                                    }
+                                    Text(
+                                        text = formatChatHeaderDate(msg.timestamp, strings),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                        color = colors.secondaryLabel,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
                             } else if (isFirstInGroup) {
                                 Spacer(Modifier.height(8.dp))
                             } else {
@@ -628,7 +649,7 @@ fun ChatScreen(
                             .scale(btnScale.value)
                             .size(30.dp)
                             .clip(CircleShape)
-                            .background(if (hasText) sendAccent else colors.searchFieldBg)
+                            .background(if (hasText) sendAccent else sendAccent.copy(alpha = 0.25f))
                             .combinedClickable(
                                 enabled = hasText,
                                 onClick = {
@@ -649,7 +670,7 @@ fun ChatScreen(
                         Icon(
                             imageVector = Icons.Rounded.ArrowUpward,
                             contentDescription = strings.send,
-                            tint = if (hasText) Color.White else colors.secondaryLabel,
+                            tint = Color.White,
                             modifier = Modifier.size(18.dp),
                         )
                     }
