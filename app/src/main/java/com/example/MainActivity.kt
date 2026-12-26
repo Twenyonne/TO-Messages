@@ -14,12 +14,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -52,6 +50,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import com.example.sms.SmsNotificationHelper
 import com.example.ui.screens.ChatScreen
@@ -60,6 +59,7 @@ import com.example.ui.screens.ConversationsScreen
 import com.example.ui.screens.FiltersScreen
 import com.example.ui.screens.NewMessageScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.theme.LocalIosColors
 import com.example.ui.theme.TOMessagesTheme
 import com.example.ui.viewmodel.AppScreen
 import com.example.ui.viewmodel.MessagesViewModel
@@ -157,7 +157,68 @@ class MainActivity : ComponentActivity() {
                 themeMode = prefs.themeMode,
                 language = prefs.language,
             ) {
+                val iosColors = LocalIosColors.current
+                val iosSlideEasing = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+                var prevStackSize by remember { mutableIntStateOf(screenStack.size) }
+                val isForward = screenStack.size >= prevStackSize
+                LaunchedEffect(screenStack.size) { prevStackSize = screenStack.size }
+
+                val scope = rememberCoroutineScope()
+                val density = LocalDensity.current
+                val dragOffsetPx = remember { Animatable(0f) }
+                var isDraggingBack by remember { mutableStateOf(false) }
+                var skipNextTransition by remember { mutableStateOf(false) }
+                var latestWidthPx by remember { mutableFloatStateOf(1f) }
+                var lastVelocitySign by remember { mutableFloatStateOf(0f) }
+
+                LaunchedEffect(screenStack) {
+                    dragOffsetPx.snapTo(0f)
+                    isDraggingBack = false
+                    if (skipNextTransition) {
+                        kotlinx.coroutines.delay(16)
+                        skipNextTransition = false
+                    }
+                }
+
+                val handleSwipeBackDrag: (Float) -> Unit = { delta ->
+                    if (!isDraggingBack) {
+                        isDraggingBack = true
+                        lastVelocitySign = 0f
+                    }
+                    lastVelocitySign = delta
+                    val next = (dragOffsetPx.value + delta).coerceIn(0f, latestWidthPx)
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        dragOffsetPx.snapTo(next)
+                    }
+                }
+
+                val handleSwipeBackEnd: () -> Unit = {
+                    val shouldPop = dragOffsetPx.value > latestWidthPx * 0.28f || lastVelocitySign > 9f
+                    scope.launch {
+                        if (shouldPop) {
+                            dragOffsetPx.animateTo(latestWidthPx, tween(200, easing = iosSlideEasing))
+                            skipNextTransition = true
+                            vm.navigateBack()
+                        } else {
+                            dragOffsetPx.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMedium))
+                            isDraggingBack = false
+                        }
+                    }
+                }
+
+                val handleSwipeBackCancel: () -> Unit = {
+                    scope.launch {
+                        dragOffsetPx.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMedium))
+                        isDraggingBack = false
+                    }
+                }
+
                 val renderScreen: @Composable (AppScreen) -> Unit = { target ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(iosColors.background),
+                    ) {
                     when (target) {
                         is AppScreen.Conversations -> {
                             ConversationsScreen(
@@ -242,6 +303,9 @@ class MainActivity : ComponentActivity() {
                                     )
                                 },
                                 onDeleteMessage = { msg -> vm.deleteMessage(msg.id) },
+                                onSwipeBackDrag = handleSwipeBackDrag,
+                                onSwipeBackEnd = handleSwipeBackEnd,
+                                onSwipeBackCancel = handleSwipeBackCancel,
                             )
                         }
 
@@ -313,41 +377,30 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     }
-                }
-
-                // Telegram/iOS-style interactive edge swipe-back + layered push/pop transitions
-                var prevStackSize by remember { mutableIntStateOf(screenStack.size) }
-                val isForward = screenStack.size >= prevStackSize
-                LaunchedEffect(screenStack.size) { prevStackSize = screenStack.size }
-
-                val scope = rememberCoroutineScope()
-                val density = LocalDensity.current
-                val dragOffsetPx = remember { Animatable(0f) }
-                var isDraggingBack by remember { mutableStateOf(false) }
-                var skipNextTransition by remember { mutableStateOf(false) }
-
-                LaunchedEffect(screenStack) {
-                    dragOffsetPx.snapTo(0f)
-                    isDraggingBack = false
-                    if (skipNextTransition) {
-                        kotlinx.coroutines.delay(16)
-                        skipNextTransition = false
                     }
                 }
 
-                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(iosColors.background),
+                ) {
                     val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+                    latestWidthPx = widthPx
                     val swipeProgress = (dragOffsetPx.value / widthPx).coerceIn(0f, 1f)
                     val isRtl = prefs.language.isRtl
-                    val canSwipeBack = previousScreen != null && screen !is AppScreen.NewMessage
+                    val canEdgeSwipeBack = previousScreen != null &&
+                        screen !is AppScreen.NewMessage &&
+                        screen !is AppScreen.Chat
 
                     // Under-layer screen visible during interactive swipe-back with subtle parallax & scrim
                     if (previousScreen != null && isDraggingBack && swipeProgress > 0.001f) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .background(iosColors.background)
                                 .graphicsLayer {
-                                    val shift = widthPx * 0.28f * (1f - swipeProgress)
+                                    val shift = widthPx * 0.25f * (1f - swipeProgress)
                                     translationX = if (isRtl) shift else -shift
                                 },
                         ) {
@@ -355,12 +408,12 @@ class MainActivity : ComponentActivity() {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .background(Color.Black.copy(alpha = 0.22f * (1f - swipeProgress))),
+                                    .background(Color.Black.copy(alpha = 0.18f * (1f - swipeProgress))),
                             )
                         }
                     }
 
-                    // Active foreground screen with smooth animated push/pop + edge shadow during drag
+                    // Active foreground screen with solid opaque Telegram/iOS push/pop + edge shadow during drag
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -372,23 +425,37 @@ class MainActivity : ComponentActivity() {
                     ) {
                         AnimatedContent(
                             targetState = screen,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(iosColors.background),
                             transitionSpec = {
                                 if (skipNextTransition) {
-                                    androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+                                    (androidx.compose.animation.EnterTransition.None togetherWith
+                                        androidx.compose.animation.ExitTransition.None).apply {
+                                        targetContentZIndex = 1f
+                                    }
                                 } else if (targetState is AppScreen.NewMessage) {
-                                    (slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(220))) togetherWith
-                                        fadeOut(tween(180))
+                                    (slideInVertically(tween(290, easing = iosSlideEasing)) { it } togetherWith
+                                        slideOutVertically(tween(290, easing = iosSlideEasing)) { 0 }).apply {
+                                        targetContentZIndex = 1f
+                                    }
                                 } else if (initialState is AppScreen.NewMessage) {
-                                    fadeIn(tween(220)) togetherWith
-                                        (slideOutVertically(tween(260, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(180)))
+                                    (slideInVertically(tween(250, easing = iosSlideEasing)) { 0 } togetherWith
+                                        slideOutVertically(tween(250, easing = iosSlideEasing)) { it }).apply {
+                                        targetContentZIndex = -1f
+                                    }
                                 } else if (isForward) {
                                     val sign = if (isRtl) -1 else 1
-                                    (slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { sign * it } + fadeIn(tween(220))) togetherWith
-                                        (slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { -sign * (it / 4) } + fadeOut(tween(220)))
+                                    (slideInHorizontally(tween(290, easing = iosSlideEasing)) { sign * it } togetherWith
+                                        slideOutHorizontally(tween(290, easing = iosSlideEasing)) { -sign * (it / 4) }).apply {
+                                        targetContentZIndex = 1f
+                                    }
                                 } else {
                                     val sign = if (isRtl) -1 else 1
-                                    (slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { -sign * (it / 4) } + fadeIn(tween(220))) togetherWith
-                                        (slideOutHorizontally(tween(280, easing = FastOutSlowInEasing)) { sign * it } + fadeOut(tween(200)))
+                                    (slideInHorizontally(tween(260, easing = iosSlideEasing)) { -sign * (it / 4) } togetherWith
+                                        slideOutHorizontally(tween(260, easing = iosSlideEasing)) { sign * it }).apply {
+                                        targetContentZIndex = -1f
+                                    }
                                 }
                             },
                             label = "ios_screen_transition",
@@ -402,7 +469,7 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier
                                     .align(Alignment.CenterStart)
                                     .fillMaxHeight()
-                                    .width(18.dp)
+                                    .width(20.dp)
                                     .background(
                                         Brush.horizontalGradient(
                                             if (isRtl) {
@@ -416,46 +483,24 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // Invisible edge swipe-back handle (supports Telegram/iOS left-to-right drag in LTR, right-to-left in RTL)
-                    if (canSwipeBack) {
-                        var lastVelocitySign by remember { mutableFloatStateOf(0f) }
+                    // Fallback edge swipe-back handle for Settings/Filters/ContactInfo (Chat handles full-screen drag directly)
+                    if (canEdgeSwipeBack) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.CenterStart)
                                 .fillMaxHeight()
-                                .width(28.dp)
+                                .width(40.dp)
                                 .pointerInput(screen, isRtl, widthPx) {
                                     detectHorizontalDragGestures(
                                         onDragStart = {
                                             isDraggingBack = true
                                             lastVelocitySign = 0f
                                         },
-                                        onDragEnd = {
-                                            val shouldPop = dragOffsetPx.value > widthPx * 0.30f || lastVelocitySign > 10f
-                                            scope.launch {
-                                                if (shouldPop) {
-                                                    dragOffsetPx.animateTo(widthPx, tween(210, easing = FastOutSlowInEasing))
-                                                    skipNextTransition = true
-                                                    isDraggingBack = false
-                                                    dragOffsetPx.snapTo(0f)
-                                                    vm.navigateBack()
-                                                } else {
-                                                    dragOffsetPx.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium))
-                                                    isDraggingBack = false
-                                                }
-                                            }
-                                        },
-                                        onDragCancel = {
-                                            scope.launch {
-                                                dragOffsetPx.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium))
-                                                isDraggingBack = false
-                                            }
-                                        },
+                                        onDragEnd = { handleSwipeBackEnd() },
+                                        onDragCancel = { handleSwipeBackCancel() },
                                         onHorizontalDrag = { change, dragAmount ->
                                             val delta = if (isRtl) -dragAmount else dragAmount
-                                            lastVelocitySign = delta
-                                            val next = (dragOffsetPx.value + delta).coerceIn(0f, widthPx)
-                                            scope.launch { dragOffsetPx.snapTo(next) }
+                                            handleSwipeBackDrag(delta)
                                             if (delta > 0f) change.consume()
                                         },
                                     )

@@ -83,6 +83,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -155,6 +156,9 @@ fun ChatScreen(
     onSelectSim: (Int) -> Unit,
     onReactMessage: (SmsMessageItem, String, Int) -> Unit,
     onDeleteMessage: (SmsMessageItem) -> Unit,
+    onSwipeBackDrag: (Float) -> Unit = {},
+    onSwipeBackEnd: () -> Unit = {},
+    onSwipeBackCancel: () -> Unit = {},
 ) {
     val colors = LocalIosColors.current
     val strings = LocalAppStrings.current
@@ -165,16 +169,24 @@ fun ChatScreen(
     val density = LocalDensity.current
 
     var draft by remember(threadId) { mutableStateOf(initialDraft) }
-    BackHandler {
-        onSaveDraft(draft)
-        onBack()
-    }
     var replyingTo by remember { mutableStateOf<SmsMessageItem?>(null) }
     var selectedMessageForTapback by remember { mutableStateOf<SmsMessageItem?>(null) }
     var failedMessageForSheet by remember { mutableStateOf<SmsMessageItem?>(null) }
     var showTechnicalErrorDetails by remember { mutableStateOf(false) }
     var showPlusSheet by remember { mutableStateOf(false) }
     var showEffectSheet by remember { mutableStateOf(false) }
+    BackHandler {
+        when {
+            selectedMessageForTapback != null -> selectedMessageForTapback = null
+            failedMessageForSheet != null -> failedMessageForSheet = null
+            showEffectSheet -> showEffectSheet = false
+            showPlusSheet -> showPlusSheet = false
+            else -> {
+                onSaveDraft(draft)
+                onBack()
+            }
+        }
+    }
     var selectedSubId by remember(preferredSubId, defaultSmsSubId, activeSims) {
         mutableStateOf(
             when {
@@ -337,28 +349,56 @@ fun ChatScreen(
                 HorizontalDivider(thickness = 0.5.dp, color = colors.separator.copy(alpha = 0.7f))
             }
 
-            // Messages list with custom wallpaper & horizontal drag-to-reveal timestamps
+            // Messages list: dragging toward start reveals timestamps; dragging back direction smoothly swipes Chat closed (Telegram-style!)
             val activeWallpaper = remember(chatBackgroundKey) { ChatWallpaper.fromKey(chatBackgroundKey) }
+            val currentOnSwipeBackDrag by androidx.compose.runtime.rememberUpdatedState(onSwipeBackDrag)
+            val currentOnSwipeBackEnd by androidx.compose.runtime.rememberUpdatedState(onSwipeBackEnd)
+            val currentOnSwipeBackCancel by androidx.compose.runtime.rememberUpdatedState(onSwipeBackCancel)
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .pointerInput(layoutDirection) {
+                        var activeMode = 0 // 0 = undecided, 1 = timestamp reveal, 2 = swipe back
                         detectHorizontalDragGestures(
+                            onDragStart = { activeMode = 0 },
                             onDragEnd = {
-                                scope.launch {
-                                    timestampRevealPx.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                                if (activeMode == 2) {
+                                    currentOnSwipeBackEnd()
+                                } else {
+                                    scope.launch {
+                                        timestampRevealPx.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                                    }
                                 }
+                                activeMode = 0
                             },
                             onDragCancel = {
-                                scope.launch {
-                                    timestampRevealPx.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                                if (activeMode == 2) {
+                                    currentOnSwipeBackCancel()
+                                } else {
+                                    scope.launch {
+                                        timestampRevealPx.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                                    }
                                 }
+                                activeMode = 0
                             },
-                            onHorizontalDrag = { _, dragAmount ->
-                                val signedDrag = if (layoutDirection == LayoutDirection.Rtl) dragAmount else -dragAmount
-                                val next = (timestampRevealPx.value + signedDrag).coerceIn(0f, maxRevealPx)
-                                scope.launch { timestampRevealPx.snapTo(next) }
+                            onHorizontalDrag = { change, dragAmount ->
+                                // Positive backDelta means dragging in the "go back" direction (left→right in LTR, right→left in RTL)
+                                val backDelta = if (layoutDirection == LayoutDirection.Rtl) -dragAmount else dragAmount
+                                if (activeMode == 0 && kotlin.math.abs(dragAmount) > 2f) {
+                                    activeMode = if (backDelta > 0f) 2 else 1
+                                }
+                                when (activeMode) {
+                                    2 -> {
+                                        change.consume()
+                                        currentOnSwipeBackDrag(backDelta)
+                                    }
+                                    1 -> {
+                                        val revealDelta = -backDelta
+                                        val next = (timestampRevealPx.value + revealDelta).coerceIn(0f, maxRevealPx)
+                                        scope.launch { timestampRevealPx.snapTo(next) }
+                                    }
+                                }
                             },
                         )
                     },
@@ -1278,19 +1318,69 @@ private fun MessageBubbleRow(
                                 onDoubleClick = onReplySwipe,
                             )
                             .widthIn(min = 38.dp)
-                        .padding(start = tailPadStart, end = tailPadEnd, top = 8.dp, bottom = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = message.body,
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            fontSize = if (message.body.length <= 3 && message.body.any { it.code > 0x2000 }) 34.sp else 16.sp,
-                            lineHeight = 22.sp,
-                            textDirection = androidx.compose.ui.text.style.TextDirection.Content,
-                        ),
-                        color = (if (message.isOutgoing) Color.White else colors.incomingText).copy(alpha = contentAlpha),
-                    )
-                }
+                            .padding(start = tailPadStart, end = tailPadEnd, top = 8.dp, bottom = 8.dp),
+                        contentAlignment = if (message.body.length <= 3) {
+                            Alignment.Center
+                        } else if (containsRtlScript(message.body)) {
+                            AbsoluteAlignment.TopRight
+                        } else {
+                            AbsoluteAlignment.TopLeft
+                        },
+                    ) {
+                        val isEmojiOnly = remember(message.body) {
+                            message.body.length <= 3 && message.body.any { it.code > 0x2000 }
+                        }
+                        val lines = remember(message.body) { message.body.split('\n') }
+                        val hasAnyRtl = remember(message.body) { containsRtlScript(message.body) }
+                        val textColor = (if (message.isOutgoing) Color.White else colors.incomingText).copy(alpha = contentAlpha)
+
+                        if (isEmojiOnly) {
+                            Text(
+                                text = message.body,
+                                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 34.sp, lineHeight = 38.sp),
+                                color = textColor,
+                            )
+                        } else if (lines.size == 1) {
+                            Text(
+                                text = message.body,
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontSize = 16.sp,
+                                    lineHeight = 22.sp,
+                                    textDirection = if (hasAnyRtl) {
+                                        androidx.compose.ui.text.style.TextDirection.Rtl
+                                    } else {
+                                        androidx.compose.ui.text.style.TextDirection.Ltr
+                                    },
+                                    textAlign = if (hasAnyRtl) TextAlign.Right else TextAlign.Left,
+                                ),
+                                color = textColor,
+                            )
+                        } else {
+                            // Align multiline Persian/Arabic and mixed URL/code/time lines along one crisp vertical edge
+                            // while keeping LTR TextDirection on non-RTL lines so URLs, USSD codes, colons and times never reverse.
+                            Column(
+                                horizontalAlignment = if (hasAnyRtl) AbsoluteAlignment.Right else AbsoluteAlignment.Left,
+                            ) {
+                                lines.forEach { line ->
+                                    val lineIsRtl = if (line.isBlank()) hasAnyRtl else containsRtlScript(line)
+                                    Text(
+                                        text = line.ifEmpty { " " },
+                                        style = MaterialTheme.typography.bodyLarge.copy(
+                                            fontSize = 16.sp,
+                                            lineHeight = 22.sp,
+                                            textDirection = if (lineIsRtl) {
+                                                androidx.compose.ui.text.style.TextDirection.Rtl
+                                            } else {
+                                                androidx.compose.ui.text.style.TextDirection.Ltr
+                                            },
+                                            textAlign = if (hasAnyRtl) TextAlign.Right else TextAlign.Left,
+                                        ),
+                                        color = textColor,
+                                    )
+                                }
+                            }
+                        }
+                    }
 
                 // Corner Tapback Badge
                 message.reactionEmoji?.let { emoji ->
@@ -1427,3 +1517,11 @@ private fun SendEffectOverlay(effect: SendEffect) {
         }
     }
 }
+
+private fun containsRtlScript(text: String): Boolean =
+    text.any { ch ->
+        ch in '\u0600'..'\u06FF' ||
+            ch in '\uFB50'..'\uFDFF' ||
+            ch in '\uFE70'..'\uFEFF'
+    }
+

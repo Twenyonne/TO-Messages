@@ -118,6 +118,19 @@ fun ConversationsScreen(
     var pendingDeleteSingle by remember { mutableStateOf<ConversationItem?>(null) }
     var pendingDeleteBulk by remember { mutableStateOf(false) }
 
+    androidx.activity.compose.BackHandler(
+        enabled = isEditMode || searchQuery.isNotEmpty() || filter != ConversationFilter.ALL
+    ) {
+        when {
+            isEditMode -> {
+                isEditMode = false
+                selectedIds = emptySet()
+            }
+            searchQuery.isNotEmpty() -> onSearchChange("")
+            filter != ConversationFilter.ALL -> onFilterChange(ConversationFilter.ALL)
+        }
+    }
+
     val filteredConversations = remember(conversations, searchQuery, filter) {
         val q = searchQuery.trim().lowercase()
         conversations.filter { item ->
@@ -864,9 +877,22 @@ private fun ConversationRowContent(
                             .padding(end = 2.dp),
                     )
                 }
+                val snippetText = item.draftText.ifBlank { item.snippet.ifBlank { strings.noPreview } }
+                val snippetHasRtl = remember(snippetText) {
+                    snippetText.any { ch -> ch in '\u0600'..'\u06FF' || ch in '\uFB50'..'\uFDFF' || ch in '\uFE70'..'\uFEFF' }
+                }
                 Text(
-                    text = item.draftText.ifBlank { item.snippet.ifBlank { strings.noPreview } },
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 19.sp),
+                    text = snippetText,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 14.sp,
+                        lineHeight = 19.sp,
+                        textDirection = if (snippetHasRtl) {
+                            androidx.compose.ui.text.style.TextDirection.Rtl
+                        } else {
+                            androidx.compose.ui.text.style.TextDirection.Ltr
+                        },
+                        textAlign = if (snippetHasRtl) TextAlign.Right else TextAlign.Left,
+                    ),
                     color = colors.secondaryLabel,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
