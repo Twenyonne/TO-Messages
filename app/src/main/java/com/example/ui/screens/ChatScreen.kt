@@ -1,12 +1,23 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationManager
 import android.net.Uri
+import android.os.Build
+import android.provider.ContactsContract
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
@@ -72,7 +83,11 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.SimCard
 import androidx.compose.material.icons.rounded.UnfoldLess
 import androidx.compose.material.icons.rounded.UnfoldMore
@@ -87,6 +102,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -133,10 +149,13 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.BubbleStyle
+import com.example.data.local.ScheduledMessageEntity
 import com.example.sms.MessageDeliveryStatus
 import com.example.sms.SendEffect
 import com.example.sms.SimCardInfo
 import com.example.sms.SmsMessageItem
+import java.util.Calendar
+import java.util.Locale
 import com.example.sms.TapbackEmojis
 import com.example.ui.components.ChatWallpaper
 import com.example.ui.components.ChatWallpaperBackground
@@ -173,6 +192,9 @@ fun ChatScreen(
     chatBackgroundKey: String? = null,
     initialHighlightMessageId: Long? = null,
     initialSearchQuery: String? = null,
+    liteBlurEnabled: Boolean = false,
+    hasOlderMessages: Boolean = false,
+    scheduledMessages: List<ScheduledMessageEntity> = emptyList(),
     activeEffect: SendEffect?,
     onClearEffect: () -> Unit,
     onBack: () -> Unit,
@@ -182,6 +204,11 @@ fun ChatScreen(
     onSelectSim: (Int) -> Unit,
     onReactMessage: (SmsMessageItem, String, Int) -> Unit,
     onDeleteMessage: (SmsMessageItem) -> Unit,
+    onLoadMoreMessages: () -> Unit = {},
+    onLoadAllMessagesForSearch: () -> Unit = {},
+    onScheduleMessage: (body: String, subId: Int, scheduledAtMillis: Long) -> Unit = { _, _, _ -> },
+    onCancelScheduledMessage: (Long) -> Unit = {},
+    onSendScheduledNow: (ScheduledMessageEntity) -> Unit = {},
     onSwipeBackDrag: (Float) -> Unit = {},
     onSwipeBackEnd: () -> Unit = {},
     onSwipeBackCancel: () -> Unit = {},
@@ -201,6 +228,42 @@ fun ChatScreen(
     var showTechnicalErrorDetails by remember { mutableStateOf(false) }
     var showPlusSheet by remember { mutableStateOf(false) }
     var showEffectSheet by remember { mutableStateOf(false) }
+    var showScheduleSheet by remember { mutableStateOf(false) }
+
+    val contactPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickContact()
+    ) { contactUri ->
+        if (contactUri != null) {
+            val formatted = readContactCardFromUri(context, contactUri)
+            if (!formatted.isNullOrBlank()) {
+                draft = if (draft.isBlank()) formatted else "$draft\n$formatted"
+                onSaveDraft(draft)
+            }
+        }
+    }
+
+    val fetchAndInsertLocation: () -> Unit = {
+        fetchBestLocationLink(context) { link ->
+            if (link != null) {
+                draft = if (draft.isBlank()) link else "$draft\n$link"
+                onSaveDraft(draft)
+            } else {
+                Toast.makeText(context, strings.locationUnavailable, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            fetchAndInsertLocation()
+        } else {
+            Toast.makeText(context, strings.locationPermissionNeeded, Toast.LENGTH_SHORT).show()
+        }
+    }
 
     // Telegram-style in-chat search state
     var isSearchActive by remember(threadId, initialSearchQuery) {
@@ -252,31 +315,50 @@ fun ChatScreen(
         }
     }
 
-    // Auto-scroll to active search hit smoothly
-    LaunchedEffect(isLoaded, isSearchActive, searchMatchIndices, activeMatchPos) {
+    // Auto-scroll to active search hit smoothly (accounting for reverseLayout index order)
+    LaunchedEffect(isLoaded, isSearchActive, searchMatchIndices, activeMatchPos, messages.size) {
         if (isLoaded && isSearchActive && activeMatchPos in searchMatchIndices.indices) {
-            val targetIdx = searchMatchIndices[activeMatchPos]
-            if (targetIdx in messages.indices) {
-                listState.animateScrollToItem(targetIdx)
+            val targetOrigIdx = searchMatchIndices[activeMatchPos]
+            if (targetOrigIdx in messages.indices) {
+                val revIdx = (messages.lastIndex - targetOrigIdx).coerceAtLeast(0)
+                listState.animateScrollToItem(revIdx)
             }
         }
     }
 
-    // Auto-focus in-chat search field when opened via search button (not when jumping directly from global hit)
+    // Ensure full thread history loads when activating in-chat search
     LaunchedEffect(isSearchActive) {
-        if (isSearchActive && initialHighlightMessageId == null) {
-            delay(80)
-            try {
-                searchFocusRequester.requestFocus()
-            } catch (_: Exception) {
+        if (isSearchActive) {
+            onLoadAllMessagesForSearch()
+            if (initialHighlightMessageId == null) {
+                delay(80)
+                try {
+                    searchFocusRequester.requestFocus()
+                } catch (_: Exception) {
+                }
             }
         }
+    }
+
+    // Automatically paginate older messages when scrolling up near the oldest loaded item
+    val shouldLoadMore by remember(messages.size, hasOlderMessages) {
+        derivedStateOf {
+            if (!hasOlderMessages || messages.isEmpty()) false
+            else {
+                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                lastVisible >= (messages.size - 10).coerceAtLeast(0)
+            }
+        }
+    }
+    LaunchedEffect(shouldLoadMore) {
+        if (shouldLoadMore) onLoadMoreMessages()
     }
 
     BackHandler {
         when {
             selectedMessageForTapback != null -> selectedMessageForTapback = null
             failedMessageForSheet != null -> failedMessageForSheet = null
+            showScheduleSheet -> showScheduleSheet = false
             showEffectSheet -> showEffectSheet = false
             showPlusSheet -> showPlusSheet = false
             isSearchActive -> {
@@ -320,21 +402,15 @@ fun ChatScreen(
     }
     val sendAccent = if (effectiveBubbleStyle == BubbleStyle.SMS_GREEN) colors.accentGreen else colors.accentBlue
 
-    // Open instantaneously at the latest message; skip auto-jump when opening at a search result
-    var hasPositionedBottom by remember(threadId) { mutableStateOf(false) }
-    var lastObservedCount by remember(threadId) { mutableStateOf(0) }
-    LaunchedEffect(threadId, messages.size) {
-        if (messages.isNotEmpty()) {
-            if (!hasPositionedBottom) {
-                if (initialHighlightMessageId == null && !isSearchActive) {
-                    listState.scrollToItem(messages.lastIndex, scrollOffset = 10_000)
-                }
-                hasPositionedBottom = true
-            } else if (messages.size > lastObservedCount && !isSearchActive) {
-                listState.animateScrollToItem(messages.lastIndex, scrollOffset = 10_000)
-            }
-            lastObservedCount = messages.size
+    // With reverseLayout = true the list opens directly at index 0 (newest message) with zero jump!
+    // Only glide down when a brand-new message arrives while not searching or paginating older ones.
+    var lastNewestMessageId by remember(threadId) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(threadId, messages.lastOrNull()?.id) {
+        val newestId = messages.lastOrNull()?.id
+        if (newestId != null && lastNewestMessageId != null && newestId != lastNewestMessageId && !isSearchActive) {
+            listState.animateScrollToItem(0)
         }
+        lastNewestMessageId = newestId
     }
 
     // Clear effect animation after playback
@@ -376,6 +452,10 @@ fun ChatScreen(
             )
         }
     }
+    val liteGlassBg = remember(colors.isDark) {
+        if (colors.isDark) Color(0xFF161618).copy(alpha = 0.88f) else Color.White.copy(alpha = 0.88f)
+    }
+    val reversedMessages = remember(messages) { messages.asReversed() }
     var topBarHeightDp by remember { mutableStateOf(96.dp) }
     var bottomBarHeightDp by remember { mutableStateOf(64.dp) }
 
@@ -481,6 +561,7 @@ fun ChatScreen(
                 } else {
                     LazyColumn(
                         state = listState,
+                        reverseLayout = true,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
                             start = 12.dp,
@@ -490,11 +571,12 @@ fun ChatScreen(
                         ),
                     ) {
                         itemsIndexed(
-                            items = messages,
+                            items = reversedMessages,
                             key = { idx, msg -> if (msg.id > 0L) "id_${msg.id}" else "tmp_${idx}_${msg.timestamp}" },
-                        ) { index, msg ->
-                            val prev = messages.getOrNull(index - 1)
-                            val next = messages.getOrNull(index + 1)
+                        ) { revIndex, msg ->
+                            val origIndex = messages.lastIndex - revIndex
+                            val prev = messages.getOrNull(origIndex - 1)
+                            val next = messages.getOrNull(origIndex + 1)
 
                             val showDateSeparator = prev == null || (msg.timestamp - prev.timestamp) > 45 * 60_000L
                             val isLastInGroup = next == null ||
@@ -505,12 +587,12 @@ fun ChatScreen(
                                 showDateSeparator ||
                                 (msg.timestamp - prev.timestamp) > 5 * 60_000L
 
-                            Column(modifier = Modifier.animateItem()) {
+                            Column(modifier = if (liteBlurEnabled) Modifier else Modifier.animateItem()) {
                                 if (showDateSeparator) {
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(top = if (index == 0) 2.dp else 14.dp, bottom = 10.dp),
+                                            .padding(top = if (origIndex == 0) 2.dp else 14.dp, bottom = 10.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                     ) {
                                         val dateContent: @Composable () -> Unit = {
@@ -520,7 +602,7 @@ fun ChatScreen(
                                                     Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                                                 } else Modifier,
                                             ) {
-                                                if (index == 0) {
+                                                if (origIndex == 0 && !hasOlderMessages) {
                                                     Text(
                                                         text = strings.textMessageHeader,
                                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -559,7 +641,7 @@ fun ChatScreen(
                                     isLastOutgoing = msg.id == lastOutgoingId,
                                     activeSims = activeSims,
                                     highlightQuery = if (isSearchActive) chatSearchQuery else "",
-                                    isActiveSearchMatch = isSearchActive && searchMatchIndices.getOrNull(activeMatchPos) == index,
+                                    isActiveSearchMatch = isSearchActive && searchMatchIndices.getOrNull(activeMatchPos) == origIndex,
                                     onLongPress = { selectedMessageForTapback = msg },
                                     onReplySwipe = { replyingTo = msg },
                                     onFailedTap = {
@@ -569,11 +651,37 @@ fun ChatScreen(
                                 )
                             }
                         }
+                        if (hasOlderMessages) {
+                            item(key = "load_older_messages") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 12.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = colors.cardBackground.copy(alpha = 0.8f),
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable { onLoadMoreMessages() }
+                                            .testTag("load_older_messages_button"),
+                                    ) {
+                                        Text(
+                                            text = strings.loadOlderMessages,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = colors.accentBlue,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
 
-            // Floating frosted-glass iOS Chat Header
+            // Floating frosted-glass iOS Chat Header (uses lightweight translucent glass when Lite Glass Mode is ON)
             Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -581,7 +689,10 @@ fun ChatScreen(
                     .onSizeChanged { size ->
                         topBarHeightDp = with(density) { size.height.toDp() }
                     }
-                    .hazeEffect(state = hazeState, style = glassBarStyle)
+                    .let {
+                        if (liteBlurEnabled) it.background(liteGlassBg)
+                        else it.hazeEffect(state = hazeState, style = glassBarStyle)
+                    }
                     .windowInsetsPadding(WindowInsets.statusBars),
             ) {
                 if (isSearchActive) {
@@ -781,13 +892,18 @@ fun ChatScreen(
                         }
                     }
                 }
+                // Subtle luminous bottom glass rim matching the composer bar
+                HorizontalDivider(
+                    thickness = 0.6.dp,
+                    color = if (colors.isDark) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.78f),
+                )
                 HorizontalDivider(
                     thickness = 0.5.dp,
-                    color = if (colors.isDark) Color.White.copy(alpha = 0.14f) else colors.separator.copy(alpha = 0.45f),
+                    color = if (colors.isDark) Color.Black.copy(alpha = 0.22f) else colors.separator.copy(alpha = 0.30f),
                 )
             }
 
-            // Floating frosted-glass Bottom Sheet (reply bar + sender warning + SIM pills + slim composer)
+            // Floating frosted-glass Bottom Sheet (scheduled strip + reply bar + SIM pills + slim composer)
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -795,7 +911,10 @@ fun ChatScreen(
                     .onSizeChanged { size ->
                         bottomBarHeightDp = with(density) { size.height.toDp() }
                     }
-                    .hazeEffect(state = hazeState, style = glassBarStyle),
+                    .let {
+                        if (liteBlurEnabled) it.background(liteGlassBg)
+                        else it.hazeEffect(state = hazeState, style = glassBarStyle)
+                    },
             ) {
                 // Luminous subtle top glass highlight line
                 HorizontalDivider(
@@ -806,6 +925,77 @@ fun ChatScreen(
                     thickness = 0.5.dp,
                     color = if (colors.isDark) Color.Black.copy(alpha = 0.22f) else colors.separator.copy(alpha = 0.22f),
                 )
+
+                // Pending scheduled SMS banner strip
+                AnimatedVisibility(visible = !isSearchActive && scheduledMessages.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        scheduledMessages.take(2).forEach { sched ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(sendAccent.copy(alpha = if (colors.isDark) 0.18f else 0.11f))
+                                    .border(
+                                        width = 0.7.dp,
+                                        color = sendAccent.copy(alpha = 0.32f),
+                                        shape = RoundedCornerShape(12.dp),
+                                    )
+                                    .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Schedule,
+                                    contentDescription = strings.scheduledLabel,
+                                    tint = sendAccent,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${strings.scheduledLabel} · ${formatShortDateTime(sched.scheduledAtMillis)}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = sendAccent,
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = sched.body,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.label,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onSendScheduledNow(sched) },
+                                    modifier = Modifier.testTag("scheduled_send_now_${sched.id}"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Send,
+                                        contentDescription = strings.sendNow,
+                                        tint = sendAccent,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onCancelScheduledMessage(sched.id) },
+                                    modifier = Modifier.testTag("scheduled_cancel_${sched.id}"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = strings.cancel,
+                                        tint = colors.secondaryLabel,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
                 if (isSearchActive) {
                     // Telegram-style frosted glass search match navigator bar
@@ -1310,7 +1500,7 @@ fun ChatScreen(
         }
     }
 
-    // '+' Quick Replies & Effects Sheet
+    // Upgraded iOS-style '+' Attachment, Schedule & Quick Replies Sheet
     if (showPlusSheet) {
         ModalBottomSheet(
             onDismissRequest = { showPlusSheet = false },
@@ -1323,39 +1513,78 @@ fun ChatScreen(
                     .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 8.dp),
             ) {
-                Text(
-                    text = strings.quickReplies,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.label,
-                    modifier = Modifier.padding(bottom = 12.dp),
-                )
-                strings.quickTemplates.forEach { tpl ->
-                    Surface(
+                // Primary SMS-reliable actions row (Contact, Location, Schedule)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    PlusActionTile(
+                        label = strings.attachmentContact,
+                        icon = Icons.Rounded.Person,
+                        bg = Color(0xFF007AFF),
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                draft = if (draft.isBlank()) tpl else "$draft $tpl"
-                                onSaveDraft(draft)
-                                showPlusSheet = false
-                            },
-                        color = colors.groupedBackground.takeIf { !colors.isDark } ?: colors.secondaryCard,
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Text(
-                            text = tpl,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = colors.label,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        )
-                    }
+                            .weight(1f)
+                            .testTag("plus_contact_tile"),
+                        onClick = {
+                            showPlusSheet = false
+                            try {
+                                contactPickerLauncher.launch(null)
+                            } catch (_: Exception) {
+                            }
+                        },
+                    )
+                    PlusActionTile(
+                        label = strings.attachmentLocation,
+                        icon = Icons.Rounded.LocationOn,
+                        bg = Color(0xFF34C759),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("plus_location_tile"),
+                        onClick = {
+                            showPlusSheet = false
+                            val hasFine = ContextCompat.checkSelfPermission(
+                                context, Manifest.permission.ACCESS_FINE_LOCATION
+                            ) == PackageManager.PERMISSION_GRANTED
+                            val hasCoarse = ContextCompat.checkSelfPermission(
+                                context, Manifest.permission.ACCESS_COARSE_LOCATION
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (hasFine || hasCoarse) {
+                                fetchAndInsertLocation()
+                            } else {
+                                locationPermissionLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                                    )
+                                )
+                            }
+                        },
+                    )
+                    PlusActionTile(
+                        label = strings.attachmentSchedule,
+                        icon = Icons.Rounded.Schedule,
+                        bg = Color(0xFFFF9500),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("plus_schedule_tile"),
+                        onClick = {
+                            showPlusSheet = false
+                            if (draft.isBlank()) {
+                                Toast.makeText(context, strings.scheduleEmptyDraftHint, Toast.LENGTH_SHORT).show()
+                            } else {
+                                showScheduleSheet = true
+                            }
+                        },
+                    )
                 }
+
                 if (draft.isNotBlank()) {
-                    Spacer(Modifier.height(10.dp))
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(bottom = 14.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable {
                                 showPlusSheet = false
@@ -1374,7 +1603,131 @@ fun ChatScreen(
                         }
                     }
                 }
-                Spacer(Modifier.height(16.dp))
+
+                Text(
+                    text = strings.quickReplies,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.secondaryLabel,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+                strings.quickTemplates.forEach { tpl ->
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                draft = if (draft.isBlank()) tpl else "$draft $tpl"
+                                onSaveDraft(draft)
+                                showPlusSheet = false
+                            },
+                        color = colors.groupedBackground.takeIf { !colors.isDark } ?: colors.secondaryCard,
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Text(
+                            text = tpl,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = colors.label,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+        }
+    }
+
+    // Schedule SMS Date/Time Picker Sheet
+    if (showScheduleSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showScheduleSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = colors.cardBackground,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = strings.scheduleSmsTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.label,
+                    modifier = Modifier.padding(bottom = 6.dp),
+                )
+                Text(
+                    text = draft.trim(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.secondaryLabel,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(bottom = 14.dp),
+                )
+                val queueAt: (Long) -> Unit = { whenMillis ->
+                    val textToQueue = draft.trim()
+                    if (textToQueue.isNotEmpty()) {
+                        onScheduleMessage(textToQueue, selectedSubId, whenMillis)
+                        draft = ""
+                        replyingTo = null
+                    }
+                    showScheduleSheet = false
+                }
+                ScheduleOptionRow(
+                    label = strings.scheduleInOneHour,
+                    onClick = { queueAt(System.currentTimeMillis() + 60 * 60_000L) },
+                    testTag = "schedule_1h_option",
+                )
+                IosInsetDivider(startPadding = 44.dp)
+                ScheduleOptionRow(
+                    label = strings.scheduleTomorrowMorning,
+                    onClick = {
+                        val cal = Calendar.getInstance().apply {
+                            add(Calendar.DAY_OF_YEAR, 1)
+                            set(Calendar.HOUR_OF_DAY, 9)
+                            set(Calendar.MINUTE, 0)
+                            set(Calendar.SECOND, 0)
+                            set(Calendar.MILLISECOND, 0)
+                        }
+                        queueAt(cal.timeInMillis)
+                    },
+                    testTag = "schedule_tomorrow_option",
+                )
+                IosInsetDivider(startPadding = 44.dp)
+                ScheduleOptionRow(
+                    label = strings.schedulePickDateTime,
+                    onClick = {
+                        val cal = Calendar.getInstance().apply {
+                            add(Calendar.MINUTE, 30)
+                        }
+                        DatePickerDialog(
+                            context,
+                            { _, year, month, day ->
+                                TimePickerDialog(
+                                    context,
+                                    { _, hour, minute ->
+                                        val chosen = Calendar.getInstance().apply {
+                                            set(year, month, day, hour, minute, 0)
+                                            set(Calendar.MILLISECOND, 0)
+                                        }
+                                        val finalTime = chosen.timeInMillis.coerceAtLeast(System.currentTimeMillis() + 15_000L)
+                                        queueAt(finalTime)
+                                    },
+                                    cal.get(Calendar.HOUR_OF_DAY),
+                                    cal.get(Calendar.MINUTE),
+                                    true,
+                                ).show()
+                            },
+                            cal.get(Calendar.YEAR),
+                            cal.get(Calendar.MONTH),
+                            cal.get(Calendar.DAY_OF_MONTH),
+                        ).apply {
+                            datePicker.minDate = System.currentTimeMillis() - 1000L
+                        }.show()
+                    },
+                    testTag = "schedule_custom_option",
+                )
+                Spacer(Modifier.height(14.dp))
             }
         }
     }
@@ -2039,3 +2392,196 @@ internal fun findNormalizedMatchRanges(text: String, query: String): List<IntRan
     }
     return ranges
 }
+
+@Composable
+private fun PlusActionTile(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    bg: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val colors = LocalIosColors.current
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (colors.isDark) colors.secondaryCard else colors.groupedBackground,
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 14.dp, horizontal = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(bg),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ScheduleOptionRow(
+    label: String,
+    onClick: () -> Unit,
+    testTag: String,
+) {
+    val colors = LocalIosColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 14.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Schedule,
+            contentDescription = null,
+            tint = Color(0xFFFF9500),
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(Modifier.width(14.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = colors.label,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = colors.tertiaryLabel,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+private fun formatShortDateTime(millis: Long): String {
+    return try {
+        android.text.format.DateFormat.format("MMM d, HH:mm", millis).toString()
+    } catch (_: Exception) {
+        ""
+    }
+}
+
+private fun readContactCardFromUri(context: Context, contactUri: Uri): String? {
+    return try {
+        val resolver = context.contentResolver
+        var name = ""
+        var phone = ""
+        resolver.query(
+            contactUri,
+            arrayOf(ContactsContract.Contacts._ID, ContactsContract.Contacts.DISPLAY_NAME),
+            null,
+            null,
+            null,
+        )?.use { c ->
+            if (c.moveToFirst()) {
+                val id = c.getString(0)
+                name = c.getString(1).orEmpty().trim()
+                if (id != null && ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
+                    resolver.query(
+                        ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                        arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER),
+                        "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?",
+                        arrayOf(id),
+                        null,
+                    )?.use { pc ->
+                        if (pc.moveToFirst()) {
+                            phone = pc.getString(0).orEmpty().trim()
+                        }
+                    }
+                }
+            }
+        }
+        when {
+            name.isNotBlank() && phone.isNotBlank() -> "$name\n$phone"
+            phone.isNotBlank() -> phone
+            name.isNotBlank() -> name
+            else -> null
+        }
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun fetchBestLocationLink(context: Context, onResult: (String?) -> Unit) {
+    try {
+        val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!hasFine && !hasCoarse) {
+            onResult(null)
+            return
+        }
+        val lm = context.getSystemService(LocationManager::class.java)
+        if (lm == null) {
+            onResult(null)
+            return
+        }
+        val providers = listOf(
+            LocationManager.GPS_PROVIDER,
+            LocationManager.NETWORK_PROVIDER,
+            LocationManager.PASSIVE_PROVIDER,
+        )
+        var best: Location? = null
+        for (p in providers) {
+            try {
+                val loc = lm.getLastKnownLocation(p)
+                if (loc != null && (best == null || loc.time > best.time)) {
+                    best = loc
+                }
+            } catch (_: Exception) {
+            }
+        }
+        if (best != null) {
+            val lat = String.format(Locale.US, "%.6f", best.latitude)
+            val lng = String.format(Locale.US, "%.6f", best.longitude)
+            onResult("📍 https://maps.google.com/?q=$lat,$lng")
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val activeProvider = when {
+                hasFine && lm.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
+                lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
+                else -> null
+            }
+            if (activeProvider != null) {
+                lm.getCurrentLocation(activeProvider, null, ContextCompat.getMainExecutor(context)) { loc ->
+                    if (loc != null) {
+                        val lat = String.format(Locale.US, "%.6f", loc.latitude)
+                        val lng = String.format(Locale.US, "%.6f", loc.longitude)
+                        onResult("📍 https://maps.google.com/?q=$lat,$lng")
+                    } else {
+                        onResult(null)
+                    }
+                }
+                return
+            }
+        }
+        onResult(null)
+    } catch (_: Exception) {
+        onResult(null)
+    }
+}
+

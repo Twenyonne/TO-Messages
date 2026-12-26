@@ -157,8 +157,8 @@ class SmsRepository(
                     val type = cursor.getInt(typeIdx)
 
                     val existing = map[threadId]
-                    val isReactionMsg = SmsSmartFormat.parseReaction(body) != null
                     if (existing == null) {
+                        val isReactionMsg = SmsSmartFormat.parseReaction(body) != null
                         val key = normalizePhoneKey(address)
                         val contact = if (key.length >= 6) bulkContacts[key] else null
                         map[threadId] = RawConversationBuilder(
@@ -175,7 +175,8 @@ class SmsRepository(
                             hasRealSnippet = !isReactionMsg,
                         )
                     } else {
-                        if (!existing.hasRealSnippet && !isReactionMsg) {
+                        // Only parse reaction regex while searching for a non-reaction preview snippet (huge speedup on large inboxes)
+                        if (!existing.hasRealSnippet && SmsSmartFormat.parseReaction(body) == null) {
                             existing.snippet = body
                             existing.hasRealSnippet = true
                         }
@@ -364,6 +365,86 @@ class SmsRepository(
         }
 
         result
+    }
+
+    /**
+     * Loads only the newest [limit] messages for [threadId] using an OEM-safe descending scan,
+     * returning them in chronological ascending order along with whether older messages exist.
+     */
+    suspend fun loadMessagesForThreadPaged(
+        threadId: Long,
+        limit: Int,
+    ): Pair<List<RawSmsMessage>, Boolean> = withContext(Dispatchers.IO) {
+        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) {
+            return@withContext emptyList<RawSmsMessage>() to false
+        }
+
+        val target = limit.coerceAtLeast(20)
+        val result = ArrayList<RawSmsMessage>(minOf(target, 128))
+        var hasMore = false
+        val projection = arrayOf(
+            Telephony.Sms._ID,
+            Telephony.Sms.THREAD_ID,
+            Telephony.Sms.ADDRESS,
+            Telephony.Sms.BODY,
+            Telephony.Sms.DATE,
+            Telephony.Sms.TYPE,
+            Telephony.Sms.STATUS,
+            Telephony.Sms.SUBSCRIPTION_ID,
+        )
+
+        try {
+            resolver.query(
+                Telephony.Sms.CONTENT_URI,
+                projection,
+                "${Telephony.Sms.THREAD_ID} = ?",
+                arrayOf(threadId.toString()),
+                "${Telephony.Sms.DATE} DESC, ${Telephony.Sms._ID} DESC",
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndexOrThrow(Telephony.Sms._ID)
+                val threadIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.THREAD_ID)
+                val addrIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.ADDRESS)
+                val bodyIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.BODY)
+                val dateIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.DATE)
+                val typeIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.TYPE)
+                val statusIdx = cursor.getColumnIndex(Telephony.Sms.STATUS)
+                val subIdx = cursor.getColumnIndex(Telephony.Sms.SUBSCRIPTION_ID)
+
+                while (cursor.moveToNext()) {
+                    if (result.size >= target) {
+                        hasMore = true
+                        break
+                    }
+                    val type = cursor.getInt(typeIdx)
+                    val rawStatus = if (statusIdx >= 0) cursor.getInt(statusIdx) else Telephony.Sms.STATUS_NONE
+                    val deliveryStatus = when {
+                        type == Telephony.Sms.MESSAGE_TYPE_INBOX -> MessageDeliveryStatus.RECEIVED
+                        type == Telephony.Sms.MESSAGE_TYPE_FAILED -> MessageDeliveryStatus.FAILED
+                        type == Telephony.Sms.MESSAGE_TYPE_OUTBOX || type == Telephony.Sms.MESSAGE_TYPE_QUEUED -> MessageDeliveryStatus.SENDING
+                        rawStatus == Telephony.Sms.STATUS_COMPLETE -> MessageDeliveryStatus.DELIVERED
+                        else -> MessageDeliveryStatus.SENT
+                    }
+                    result.add(
+                        RawSmsMessage(
+                            id = cursor.getLong(idIdx),
+                            threadId = cursor.getLong(threadIdx),
+                            address = cursor.getString(addrIdx).orEmpty(),
+                            body = cursor.getString(bodyIdx).orEmpty(),
+                            timestamp = cursor.getLong(dateIdx),
+                            isOutgoing = type != Telephony.Sms.MESSAGE_TYPE_INBOX,
+                            status = deliveryStatus,
+                            subId = if (subIdx >= 0) cursor.getInt(subIdx) else -1,
+                            errorCode = if (deliveryStatus == MessageDeliveryStatus.FAILED) rawStatus else 0,
+                        )
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("SmsRepository", "Error loading paged messages for thread $threadId", e)
+        }
+
+        result.reverse()
+        result to hasMore
     }
 
     suspend fun getOrCreateThreadId(address: String): Long = withContext(Dispatchers.IO) {

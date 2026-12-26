@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.SharedPreferences
 import com.example.ui.theme.AppLanguage
@@ -31,11 +32,15 @@ data class AppPreferences(
     val deliveryReportsEnabled: Boolean = false,
     val sendReactionsAsSms: Boolean = true,
     val includeReplyQuoteSms: Boolean = true,
+    val liteBlurEnabled: Boolean = false,
 )
 
 class PreferencesManager(context: Context) {
+    private val appContext = context.applicationContext
     private val prefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val defaultLiteBlur: Boolean = detectShouldUseLiteBlur(appContext)
 
     private val _preferences = MutableStateFlow(load())
     val preferences: StateFlow<AppPreferences> = _preferences.asStateFlow()
@@ -57,6 +62,7 @@ class PreferencesManager(context: Context) {
             deliveryReportsEnabled = prefs.getBoolean(KEY_DELIVERY_REPORTS, false),
             sendReactionsAsSms = prefs.getBoolean(KEY_SEND_REACTIONS_SMS, true),
             includeReplyQuoteSms = prefs.getBoolean(KEY_INCLUDE_REPLY_QUOTE_SMS, true),
+            liteBlurEnabled = prefs.getBoolean(KEY_LITE_BLUR_ENABLED, defaultLiteBlur),
         )
     }
 
@@ -80,6 +86,7 @@ class PreferencesManager(context: Context) {
     fun setDeliveryReportsEnabled(enabled: Boolean) = update { putBoolean(KEY_DELIVERY_REPORTS, enabled) }
     fun setSendReactionsAsSms(enabled: Boolean) = update { putBoolean(KEY_SEND_REACTIONS_SMS, enabled) }
     fun setIncludeReplyQuoteSms(enabled: Boolean) = update { putBoolean(KEY_INCLUDE_REPLY_QUOTE_SMS, enabled) }
+    fun setLiteBlurEnabled(enabled: Boolean) = update { putBoolean(KEY_LITE_BLUR_ENABLED, enabled) }
     fun resetCustomSounds() = update {
         remove(KEY_CUSTOM_SEND_URI)
         remove(KEY_CUSTOM_RECEIVE_URI)
@@ -98,5 +105,18 @@ class PreferencesManager(context: Context) {
         private const val KEY_DELIVERY_REPORTS = "delivery_reports_enabled"
         private const val KEY_SEND_REACTIONS_SMS = "send_reactions_sms"
         private const val KEY_INCLUDE_REPLY_QUOTE_SMS = "include_reply_quote_sms"
+        private const val KEY_LITE_BLUR_ENABLED = "lite_blur_enabled"
+
+        private fun detectShouldUseLiteBlur(context: Context): Boolean {
+            return try {
+                val am = context.getSystemService(ActivityManager::class.java)
+                val info = ActivityManager.MemoryInfo()
+                am?.getMemoryInfo(info)
+                val totalGb = info.totalMem / (1024.0 * 1024.0 * 1024.0)
+                am?.isLowRamDevice == true || totalGb in 0.1..4.6
+            } catch (_: Exception) {
+                false
+            }
+        }
     }
 }

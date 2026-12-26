@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,23 +27,35 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BlurOff
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SimCard
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,6 +66,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
 import com.example.data.AppPreferences
 import com.example.data.BubbleStyle
 import com.example.data.ReceiveChime
@@ -63,6 +77,9 @@ import com.example.ui.theme.AppLanguage
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalIosColors
+import com.example.update.UpdateCheckResult
+import com.example.update.UpdateChecker
+import kotlinx.coroutines.launch
 
 @Composable
 fun SettingsScreen(
@@ -83,6 +100,7 @@ fun SettingsScreen(
     onDeliveryReportsChange: (Boolean) -> Unit,
     onSendReactionsAsSmsChange: (Boolean) -> Unit,
     onIncludeReplyQuoteSmsChange: (Boolean) -> Unit,
+    onLiteBlurChange: (Boolean) -> Unit = {},
     onBack: () -> Unit,
 ) {
     BackHandler { onBack() }
@@ -90,6 +108,10 @@ fun SettingsScreen(
     val colors = LocalIosColors.current
     val strings = LocalAppStrings.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var isCheckingUpdates by remember { mutableStateOf(false) }
+    var updateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
 
     val sendAudioPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -366,6 +388,34 @@ fun SettingsScreen(
                         onClick = { onBubbleStyleChange(BubbleStyle.SMS_GREEN) },
                         testTag = "bubble_green",
                     )
+                    IosInsetDivider(startPadding = 58.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SettingsBadgeIcon(icon = Icons.Rounded.BlurOff, bg = Color(0xFF8E8E93))
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.liteGlassMode,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = colors.label,
+                            )
+                            Text(
+                                text = strings.liteGlassHint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.secondaryLabel,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        IosSwitch(
+                            checked = preferences.liteBlurEnabled,
+                            onCheckedChange = onLiteBlurChange,
+                            testTag = "lite_glass_switch",
+                        )
+                    }
                 }
 
                 Spacer(Modifier.height(22.dp))
@@ -477,10 +527,170 @@ fun SettingsScreen(
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(strings.appName, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = colors.label, modifier = Modifier.weight(1f))
-                        Text("${strings.versionLabel} 1.0", style = MaterialTheme.typography.bodyMedium, color = colors.secondaryLabel)
+                        Text(
+                            strings.appName,
+                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.label,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            "${strings.versionLabel} ${BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.secondaryLabel,
+                        )
+                    }
+                    IosInsetDivider(startPadding = 58.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !isCheckingUpdates) {
+                                isCheckingUpdates = true
+                                scope.launch {
+                                    updateResult = UpdateChecker.checkLatest(BuildConfig.VERSION_NAME)
+                                    isCheckingUpdates = false
+                                }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 13.dp)
+                            .testTag("settings_check_updates_row"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SettingsBadgeIcon(icon = Icons.Rounded.SystemUpdate, bg = colors.accentBlue)
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = if (isCheckingUpdates) strings.checkingUpdates else strings.checkForUpdates,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = colors.label,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (isCheckingUpdates) {
+                            CircularProgressIndicator(
+                                color = colors.accentBlue,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = colors.tertiaryLabel,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    IosInsetDivider(startPadding = 58.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                try {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/Espierz"))
+                                    )
+                                } catch (_: Exception) {
+                                }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 13.dp)
+                            .testTag("settings_developer_row"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SettingsBadgeIcon(icon = Icons.Rounded.Person, bg = Color(0xFF0088CC))
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = strings.developerLabel,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = colors.label,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = strings.developerHandle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.accentBlue,
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = colors.tertiaryLabel,
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
                 }
+            }
+        }
+    }
+
+    val activeUpdateResult = updateResult
+    if (activeUpdateResult != null) {
+        when (activeUpdateResult) {
+            is UpdateCheckResult.UpdateAvailable -> {
+                AlertDialog(
+                    onDismissRequest = { updateResult = null },
+                    containerColor = colors.cardBackground,
+                    title = {
+                        Text(
+                            text = "${strings.updateAvailableTitle} (${activeUpdateResult.latestVersion})",
+                            color = colors.label,
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = activeUpdateResult.releaseNotes.ifBlank {
+                                "${strings.versionLabel} ${activeUpdateResult.latestVersion}"
+                            },
+                            color = colors.secondaryLabel,
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                val url = activeUpdateResult.releaseUrl
+                                updateResult = null
+                                try {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                } catch (_: Exception) {
+                                }
+                            }
+                        ) {
+                            Text(strings.viewRelease, color = colors.accentBlue, fontWeight = FontWeight.SemiBold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { updateResult = null }) {
+                            Text(strings.cancel, color = colors.secondaryLabel)
+                        }
+                    },
+                )
+            }
+            is UpdateCheckResult.UpToDate -> {
+                AlertDialog(
+                    onDismissRequest = { updateResult = null },
+                    containerColor = colors.cardBackground,
+                    title = { Text(strings.upToDateTitle, color = colors.label) },
+                    text = {
+                        Text(
+                            "${strings.upToDateBody}\n${strings.versionLabel} ${activeUpdateResult.currentVersion}",
+                            color = colors.secondaryLabel,
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { updateResult = null }) {
+                            Text(strings.done, color = colors.accentBlue, fontWeight = FontWeight.SemiBold)
+                        }
+                    },
+                )
+            }
+            is UpdateCheckResult.Error -> {
+                AlertDialog(
+                    onDismissRequest = { updateResult = null },
+                    containerColor = colors.cardBackground,
+                    title = { Text(strings.checkForUpdates, color = colors.label) },
+                    text = { Text(strings.updateErrorBody, color = colors.secondaryLabel) },
+                    confirmButton = {
+                        TextButton(onClick = { updateResult = null }) {
+                            Text(strings.done, color = colors.accentBlue, fontWeight = FontWeight.SemiBold)
+                        }
+                    },
+                )
             }
         }
     }

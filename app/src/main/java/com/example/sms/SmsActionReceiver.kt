@@ -25,6 +25,7 @@ class SmsActionReceiver : BroadcastReceiver() {
         val errExtra = intent.getIntExtra("errorCode", 0)
         val threadId = intent.getLongExtra(SmsNotificationHelper.EXTRA_THREAD_ID, -1L)
         val address = intent.getStringExtra(SmsNotificationHelper.EXTRA_ADDRESS).orEmpty()
+        val scheduledId = intent.getLongExtra(EXTRA_SCHEDULED_ID, -1L)
         val replyText = if (action == ACTION_DIRECT_REPLY) {
             RemoteInput.getResultsFromIntent(intent)
                 ?.getCharSequence(SmsNotificationHelper.KEY_TEXT_REPLY)
@@ -95,6 +96,23 @@ class SmsActionReceiver : BroadcastReceiver() {
                             SmsNotificationHelper.cancelNotification(context, threadId)
                         }
                     }
+
+                    ACTION_SEND_SCHEDULED -> {
+                        if (scheduledId > 0L) {
+                            val dao = app.container.database.messagesMetaDao()
+                            val scheduled = dao.getScheduledById(scheduledId)
+                            if (scheduled != null) {
+                                dao.deleteScheduled(scheduledId)
+                                repo.sendSms(
+                                    address = scheduled.address,
+                                    body = scheduled.body,
+                                    subId = scheduled.subId,
+                                    requestDeliveryReport = app.container.preferencesManager.preferences.value.deliveryReportsEnabled,
+                                )
+                                app.container.soundManager.playSendSound()
+                            }
+                        }
+                    }
                 }
             } finally {
                 pendingResult.finish()
@@ -107,7 +125,9 @@ class SmsActionReceiver : BroadcastReceiver() {
         const val ACTION_SMS_DELIVERED = "com.example.action.SMS_DELIVERED"
         const val ACTION_MARK_READ = "com.example.action.MARK_READ"
         const val ACTION_DIRECT_REPLY = "com.example.action.DIRECT_REPLY"
+        const val ACTION_SEND_SCHEDULED = "com.example.action.SEND_SCHEDULED"
         const val EXTRA_MESSAGE_ID = "extra_message_id"
         const val EXTRA_SUB_ID = "extra_sub_id"
+        const val EXTRA_SCHEDULED_ID = "extra_scheduled_id"
     }
 }

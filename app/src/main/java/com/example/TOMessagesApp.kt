@@ -7,6 +7,11 @@ import com.example.data.PreferencesManager
 import com.example.data.local.AppDatabase
 import com.example.sms.SmsNotificationHelper
 import com.example.sms.SmsRepository
+import com.example.sms.SmsScheduler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class AppContainer(app: Application) {
     val preferencesManager = PreferencesManager(app)
@@ -24,5 +29,14 @@ class TOMessagesApp : Application() {
         super.onCreate()
         container = AppContainer(this)
         SmsNotificationHelper.ensureChannel(this)
+        // Re-arm any pending scheduled SMS alarms asynchronously without slowing cold startup
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                container.database.messagesMetaDao().getAllScheduled().forEach { item ->
+                    SmsScheduler.schedule(this@TOMessagesApp, item)
+                }
+            } catch (_: Exception) {
+            }
+        }
     }
 }

@@ -7,7 +7,9 @@ import com.example.AppContainer
 import com.example.data.AppPreferences
 import com.example.data.BubbleStyle
 import com.example.data.ReceiveChime
+import com.example.data.local.CachedConversationEntity
 import com.example.data.local.MessageMetaEntity
+import com.example.data.local.ScheduledMessageEntity
 import com.example.data.local.ThreadMetaEntity
 import com.example.sms.ContactInfo
 import com.example.sms.ConversationItem
@@ -16,16 +18,20 @@ import com.example.sms.SimCardInfo
 import com.example.sms.SmsMessageItem
 import com.example.sms.SmsNotificationHelper
 import com.example.sms.SmsRepository
+import com.example.sms.SmsScheduler
 import com.example.ui.theme.AppLanguage
 import com.example.ui.theme.AppThemeMode
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -117,22 +123,90 @@ class MessagesViewModel(
     private val _isMessagesLoaded = MutableStateFlow(false)
     val isMessagesLoaded: StateFlow<Boolean> = _isMessagesLoaded.asStateFlow()
 
+    private val _messagePageLimit = MutableStateFlow(INITIAL_MESSAGE_PAGE_SIZE)
+    private val _hasOlderMessages = MutableStateFlow(false)
+    val hasOlderMessages: StateFlow<Boolean> = _hasOlderMessages.asStateFlow()
+
+    private val _cachedConversations = MutableStateFlow<List<SmsRepository.RawConversation>>(emptyList())
+
+    init {
+        // Hydrate cached conversation list in ~15ms on cold start so weak phones show chats instantly
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val cached = metaDao.getCachedConversations().map { row ->
+                    SmsRepository.RawConversation(
+                        threadId = row.threadId,
+                        address = row.address,
+                        displayName = row.displayName,
+                        photoUri = row.photoUri,
+                        snippet = row.snippet,
+                        timestamp = row.timestamp,
+                        unreadCount = row.unreadCount,
+                        lastMessageOutgoing = row.lastMessageOutgoing,
+                        colorIndex = row.colorIndex,
+                        isKnownContact = row.isKnownContact,
+                    )
+                }
+                if (cached.isNotEmpty()) {
+                    _cachedConversations.value = cached
+                    _isConversationsLoaded.value = true
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     private val smsSignal = combine(
         smsRepo.observeSmsChanges(),
         _refreshTick,
         _hasSmsPermissions,
     ) { ts, tick, _ -> ts + tick }
 
-    private val rawConversations: StateFlow<List<SmsRepository.RawConversation>> = combine(
+    // Only reload SMS conversations when language changes — NOT on theme, sound, haptic, or blur toggles!
+    private val languageFlow = preferences.map { it.language }.distinctUntilChanged()
+
+    private val liveRawConversations: StateFlow<List<SmsRepository.RawConversation>> = combine(
         smsSignal,
         _hasContactsPermission,
-        preferences,
-    ) { _, _, prefs ->
-        val unknown = if (prefs.language == AppLanguage.PERSIAN) "ناشناس" else "Unknown"
+        languageFlow,
+    ) { _, _, lang ->
+        val unknown = if (lang == AppLanguage.PERSIAN) "ناشناس" else "Unknown"
         val loaded = smsRepo.loadRawConversations(unknown)
         _isConversationsLoaded.value = true
+        // Persist lightweight snapshot for instant next cold launch
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val snapshot = loaded.take(250).map { raw ->
+                    CachedConversationEntity(
+                        threadId = raw.threadId,
+                        address = raw.address,
+                        displayName = raw.displayName,
+                        photoUri = raw.photoUri,
+                        snippet = raw.snippet,
+                        timestamp = raw.timestamp,
+                        unreadCount = raw.unreadCount,
+                        lastMessageOutgoing = raw.lastMessageOutgoing,
+                        colorIndex = raw.colorIndex,
+                        isKnownContact = raw.isKnownContact,
+                    )
+                }
+                metaDao.clearCachedConversations()
+                if (snapshot.isNotEmpty()) {
+                    metaDao.insertCachedConversations(snapshot)
+                }
+            } catch (_: Exception) {
+            }
+        }
         loaded
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val rawConversations = combine(
+        liveRawConversations,
+        _cachedConversations,
+    ) { live, cached ->
+        live.ifEmpty { cached }
+    }
 
     val conversations: StateFlow<List<ConversationItem>> = combine(
         rawConversations,
@@ -169,21 +243,26 @@ class MessagesViewModel(
                 .thenByDescending { if (it.isPinned) it.pinOrder else 0L }
                 .thenByDescending { it.timestamp }
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val activeRawMessages: StateFlow<List<SmsRepository.RawSmsMessage>> = combine(
         _activeThreadId,
         smsSignal,
-    ) { threadId, _ ->
+        _messagePageLimit,
+    ) { threadId, _, pageLimit ->
         if (threadId == null || threadId <= 0L) {
+            _hasOlderMessages.value = false
             _isMessagesLoaded.value = true
             emptyList()
         } else {
-            val list = smsRepo.loadMessagesForThread(threadId)
+            val (list, hasMore) = smsRepo.loadMessagesForThreadPaged(threadId, pageLimit)
+            _hasOlderMessages.value = hasMore
             _isMessagesLoaded.value = true
             list
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val activeMetaMessages: StateFlow<List<MessageMetaEntity>> = _activeThreadId
         .flatMapLatest { threadId ->
@@ -215,7 +294,14 @@ class MessagesViewModel(
             )
         }
         com.example.sms.SmsSmartFormat.processThreadMessages(mapped)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val activeScheduledMessages: StateFlow<List<ScheduledMessageEntity>> = _activeThreadId
+        .flatMapLatest { threadId ->
+            if (threadId == null || threadId <= 0L) flowOf(emptyList())
+            else metaDao.observeScheduledForThread(threadId)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val activeThreadMeta: StateFlow<ThreadMetaEntity?> = combine(
         _activeThreadId,
@@ -297,6 +383,13 @@ class MessagesViewModel(
     ) {
         if (_activeThreadId.value != threadId) {
             _isMessagesLoaded.value = false
+            _hasOlderMessages.value = false
+        }
+        // Load full history when jumping directly to a global search match; otherwise load fast 80-message page
+        _messagePageLimit.value = if (messageId != null || !highlightQuery.isNullOrBlank()) {
+            FULL_HISTORY_LIMIT
+        } else {
+            INITIAL_MESSAGE_PAGE_SIZE
         }
         _activeThreadId.value = threadId
         com.example.sms.ActiveChatTracker.activeThreadId = threadId
@@ -604,10 +697,81 @@ class MessagesViewModel(
         preferencesManager.setIncludeReplyQuoteSms(enabled)
     }
 
+    fun loadMoreMessages() {
+        if (_hasOlderMessages.value) {
+            _messagePageLimit.value = (_messagePageLimit.value + MESSAGE_PAGE_STEP).coerceAtMost(FULL_HISTORY_LIMIT)
+        }
+    }
+
+    fun loadAllMessagesForSearch() {
+        if (_messagePageLimit.value < FULL_HISTORY_LIMIT && _hasOlderMessages.value) {
+            _messagePageLimit.value = FULL_HISTORY_LIMIT
+        }
+    }
+
+    fun scheduleMessage(
+        context: android.content.Context,
+        threadId: Long,
+        address: String,
+        displayName: String,
+        body: String,
+        subId: Int,
+        scheduledAtMillis: Long,
+    ) {
+        val clean = body.trim()
+        if (clean.isEmpty() || address.isBlank()) return
+        hapticManager.tapSend()
+        viewModelScope.launch(Dispatchers.IO) {
+            val entity = ScheduledMessageEntity(
+                threadId = threadId,
+                address = address,
+                displayName = displayName,
+                body = clean,
+                subId = subId,
+                scheduledAtMillis = scheduledAtMillis,
+            )
+            val id = metaDao.insertScheduled(entity)
+            SmsScheduler.schedule(context, entity.copy(id = id))
+            smsRepo.saveDraft(threadId, address, "")
+        }
+    }
+
+    fun cancelScheduledMessage(context: android.content.Context, id: Long) {
+        hapticManager.tapLight()
+        viewModelScope.launch(Dispatchers.IO) {
+            SmsScheduler.cancel(context, id)
+            metaDao.deleteScheduled(id)
+        }
+    }
+
+    fun sendScheduledNow(context: android.content.Context, item: ScheduledMessageEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            SmsScheduler.cancel(context, item.id)
+            metaDao.deleteScheduled(item.id)
+            sendMessage(
+                address = item.address,
+                body = item.body,
+                threadId = item.threadId,
+                subId = item.subId,
+            )
+        }
+    }
+
+    fun setLiteBlurEnabled(enabled: Boolean) {
+        hapticManager.tapLight()
+        preferencesManager.setLiteBlurEnabled(enabled)
+    }
+
     fun resetCustomSounds() {
         hapticManager.tapLight()
         preferencesManager.resetCustomSounds()
         soundManager.playReceiveSound()
+    }
+
+    companion object {
+        private const val INITIAL_MESSAGE_PAGE_SIZE = 80
+        private const val MESSAGE_PAGE_STEP = 100
+        private const val FULL_HISTORY_LIMIT = 50_000
     }
 
     class Factory(private val container: AppContainer) : ViewModelProvider.Factory {

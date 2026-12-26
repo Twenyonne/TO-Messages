@@ -39,6 +39,32 @@ data class MessageMetaEntity(
     val sendEffect: String? = null, // null | "slam" | "gentle" | "confetti" | "hearts"
 )
 
+@Entity(tableName = "cached_conversations")
+data class CachedConversationEntity(
+    @PrimaryKey val threadId: Long,
+    val address: String,
+    val displayName: String,
+    val photoUri: String?,
+    val snippet: String,
+    val timestamp: Long,
+    val unreadCount: Int,
+    val lastMessageOutgoing: Boolean,
+    val colorIndex: Int,
+    val isKnownContact: Boolean,
+)
+
+@Entity(tableName = "scheduled_messages")
+data class ScheduledMessageEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val threadId: Long,
+    val address: String,
+    val displayName: String,
+    val body: String,
+    val subId: Int,
+    val scheduledAtMillis: Long,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+)
+
 @Dao
 interface MessagesMetaDao {
     @Query("SELECT * FROM thread_meta")
@@ -67,11 +93,42 @@ interface MessagesMetaDao {
 
     @Query("DELETE FROM message_meta WHERE threadId = :threadId")
     suspend fun deleteMessageMetaForThread(threadId: Long)
+
+    // Fast startup conversation cache
+    @Query("SELECT * FROM cached_conversations ORDER BY timestamp DESC")
+    suspend fun getCachedConversations(): List<CachedConversationEntity>
+
+    @Query("DELETE FROM cached_conversations")
+    suspend fun clearCachedConversations()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCachedConversations(items: List<CachedConversationEntity>)
+
+    // Scheduled SMS queue
+    @Query("SELECT * FROM scheduled_messages WHERE threadId = :threadId ORDER BY scheduledAtMillis ASC")
+    fun observeScheduledForThread(threadId: Long): Flow<List<ScheduledMessageEntity>>
+
+    @Query("SELECT * FROM scheduled_messages ORDER BY scheduledAtMillis ASC")
+    suspend fun getAllScheduled(): List<ScheduledMessageEntity>
+
+    @Query("SELECT * FROM scheduled_messages WHERE id = :id LIMIT 1")
+    suspend fun getScheduledById(id: Long): ScheduledMessageEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertScheduled(item: ScheduledMessageEntity): Long
+
+    @Query("DELETE FROM scheduled_messages WHERE id = :id")
+    suspend fun deleteScheduled(id: Long)
 }
 
 @Database(
-    entities = [ThreadMetaEntity::class, MessageMetaEntity::class],
-    version = 2,
+    entities = [
+        ThreadMetaEntity::class,
+        MessageMetaEntity::class,
+        CachedConversationEntity::class,
+        ScheduledMessageEntity::class,
+    ],
+    version = 3,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -89,13 +146,48 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS cached_conversations (
+                        threadId INTEGER NOT NULL PRIMARY KEY,
+                        address TEXT NOT NULL,
+                        displayName TEXT NOT NULL,
+                        photoUri TEXT,
+                        snippet TEXT NOT NULL,
+                        timestamp INTEGER NOT NULL,
+                        unreadCount INTEGER NOT NULL,
+                        lastMessageOutgoing INTEGER NOT NULL,
+                        colorIndex INTEGER NOT NULL,
+                        isKnownContact INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS scheduled_messages (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        threadId INTEGER NOT NULL,
+                        address TEXT NOT NULL,
+                        displayName TEXT NOT NULL,
+                        body TEXT NOT NULL,
+                        subId INTEGER NOT NULL,
+                        scheduledAtMillis INTEGER NOT NULL,
+                        createdAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
                     "to_messages_meta.db",
-                ).addMigrations(MIGRATION_1_2)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .fallbackToDestructiveMigration(true)
                     .build()
                     .also { instance = it }

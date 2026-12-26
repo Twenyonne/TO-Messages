@@ -100,6 +100,8 @@ class MainActivity : ComponentActivity() {
             val isConversationsLoaded by vm.isConversationsLoaded.collectAsStateWithLifecycle()
             val isMessagesLoaded by vm.isMessagesLoaded.collectAsStateWithLifecycle()
             val messageSearchResults by vm.messageSearchResults.collectAsStateWithLifecycle()
+            val hasOlderMessages by vm.hasOlderMessages.collectAsStateWithLifecycle()
+            val activeScheduledMessages by vm.activeScheduledMessages.collectAsStateWithLifecycle()
 
             val permissionsLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -293,6 +295,9 @@ class MainActivity : ComponentActivity() {
                                 activeEffect = activeEffect,
                                 initialHighlightMessageId = target.initialHighlightMessageId,
                                 initialSearchQuery = target.initialSearchQuery,
+                                liteBlurEnabled = prefs.liteBlurEnabled,
+                                hasOlderMessages = hasOlderMessages,
+                                scheduledMessages = activeScheduledMessages,
                                 onClearEffect = vm::clearActiveEffect,
                                 onBack = vm::navigateBack,
                                 onOpenContactInfo = {
@@ -323,6 +328,21 @@ class MainActivity : ComponentActivity() {
                                     )
                                 },
                                 onDeleteMessage = { msg -> vm.deleteMessage(msg.id) },
+                                onLoadMoreMessages = vm::loadMoreMessages,
+                                onLoadAllMessagesForSearch = vm::loadAllMessagesForSearch,
+                                onScheduleMessage = { body, subId, scheduledAtMillis ->
+                                    vm.scheduleMessage(
+                                        context = context,
+                                        threadId = target.threadId,
+                                        address = target.address,
+                                        displayName = convo?.displayName ?: target.initialName ?: target.address,
+                                        body = body,
+                                        subId = subId,
+                                        scheduledAtMillis = scheduledAtMillis,
+                                    )
+                                },
+                                onCancelScheduledMessage = { id -> vm.cancelScheduledMessage(context, id) },
+                                onSendScheduledNow = { item -> vm.sendScheduledNow(context, item) },
                                 onSwipeBackDrag = handleSwipeBackDrag,
                                 onSwipeBackEnd = handleSwipeBackEnd,
                                 onSwipeBackCancel = handleSwipeBackCancel,
@@ -393,6 +413,7 @@ class MainActivity : ComponentActivity() {
                                 onDeliveryReportsChange = vm::setDeliveryReportsEnabled,
                                 onSendReactionsAsSmsChange = vm::setSendReactionsAsSms,
                                 onIncludeReplyQuoteSmsChange = vm::setIncludeReplyQuoteSms,
+                                onLiteBlurChange = vm::setLiteBlurEnabled,
                                 onBack = vm::navigateBack,
                             )
                         }
