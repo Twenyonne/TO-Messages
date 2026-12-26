@@ -781,12 +781,20 @@ class MessagesViewModel(
         val isSenderIdOnly = address.any { it.isLetter() }
         viewModelScope.launch {
             smsRepo.setMessageReaction(messageId, threadId, nextReaction)
-            if (isAdding && prefs.sendReactionsAsSms && address.isNotBlank() && targetBody.isNotBlank() && !isSenderIdOnly) {
-                val reactionText = com.example.sms.SmsSmartFormat.formatReactionSms(
-                    emoji = emoji,
-                    targetBody = targetBody,
-                    isPersian = prefs.language == AppLanguage.PERSIAN,
-                )
+            if (prefs.sendReactionsAsSms && address.isNotBlank() && targetBody.isNotBlank() && !isSenderIdOnly) {
+                val reactionText = if (isAdding) {
+                    com.example.sms.SmsSmartFormat.formatReactionSms(
+                        emoji = emoji,
+                        targetBody = targetBody,
+                        isPersian = prefs.language == AppLanguage.PERSIAN,
+                    )
+                } else {
+                    com.example.sms.SmsSmartFormat.formatRemoveReactionSms(
+                        emoji = emoji,
+                        targetBody = targetBody,
+                        isPersian = prefs.language == AppLanguage.PERSIAN,
+                    )
+                }
                 smsRepo.sendSms(
                     address = address,
                     body = reactionText,

@@ -11,8 +11,13 @@ object SmsSmartFormat {
 
     private val persianReactionRegex = Regex("""^(.{1,12})\s+روی\s+[«"“](.+?)[»"”]\s*$""")
     private val persianGoogleReactionRegex = Regex("""^واکنش\s+(.{1,12})\s+به\s+[«"“](.+?)[»"”]\s*$""")
+    private val persianRemoveReactionRegex = Regex("""^حذف(?:\s+واکنش)?\s+(.{1,12}?)\s+از\s+[«"“](.+?)[»"”]\s*$""")
     private val englishNamedReactionRegex = Regex(
         """^(Loved|Liked|Disliked|Laughed at|Emphasized|Questioned)\s+[“"«](.+?)[”"»]\s*$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val englishNamedRemoveRegex = Regex(
+        """^Removed\s+(a\s+heart|a\s+like|a\s+dislike|a\s+laugh|an\s+emphasis|a\s+question|reaction)\s+from\s+[“"«](.+?)[”"»]\s*$""",
         RegexOption.IGNORE_CASE,
     )
     private val googleMessagesReactionRegex = Regex(
@@ -20,10 +25,18 @@ object SmsSmartFormat {
         RegexOption.IGNORE_CASE,
     )
     private val englishEmojiReactionRegex = Regex("""^(.{1,12})\s+to\s+[“"«](.+?)[”"»]\s*$""")
+    private val englishEmojiRemoveRegex = Regex(
+        """^Removed\s+(?:a\s+)?(.{1,12}?)(?:\s+reaction)?\s+from\s+[“"«](.+?)[”"»]\s*$""",
+        RegexOption.IGNORE_CASE,
+    )
     private val replyQuoteRegex = Regex("""^↩\s*[«"“](.+?)[»"”]\s*\r?\n([\s\S]+)$""")
     private val invisibleBidiRegex = Regex("""[\u200B\u200E\u200F\u202A-\u202E\u2066-\u2069]""")
 
-    data class ParsedReaction(val emoji: String, val snippet: String)
+    data class ParsedReaction(
+        val emoji: String,
+        val snippet: String,
+        val isRemoval: Boolean = false,
+    )
     data class ParsedReply(val quotedPreview: String, val body: String)
 
     private fun compactSnippet(raw: String, maxChars: Int): String {
@@ -57,6 +70,23 @@ object SmsSmartFormat {
         }
     }
 
+    fun formatRemoveReactionSms(emoji: String, targetBody: String, isPersian: Boolean): String {
+        val snippet = compactSnippet(targetBody, MAX_REACTION_SNIPPET)
+        return if (isPersian) {
+            "حذف $emoji از «$snippet»"
+        } else {
+            when (emoji) {
+                "❤️" -> "Removed a heart from “$snippet”"
+                "👍" -> "Removed a like from “$snippet”"
+                "👎" -> "Removed a dislike from “$snippet”"
+                "😂" -> "Removed a laugh from “$snippet”"
+                "‼️" -> "Removed an emphasis from “$snippet”"
+                "❓" -> "Removed a question from “$snippet”"
+                else -> "Removed $emoji from “$snippet”"
+            }
+        }
+    }
+
     fun formatReplySms(replyBody: String, quotedTargetBody: String): String {
         val snippet = compactSnippet(quotedTargetBody, MAX_REPLY_SNIPPET)
         return "↩ «$snippet»\n$replyBody"
@@ -64,7 +94,38 @@ object SmsSmartFormat {
 
     fun parseReaction(body: String): ParsedReaction? {
         val trimmed = body.trim()
-        if (trimmed.isEmpty() || trimmed.length > 110) return null
+        if (trimmed.isEmpty() || trimmed.length > 120) return null
+
+        persianRemoveReactionRegex.matchEntire(trimmed)?.let { m ->
+            val candidate = m.groupValues[1].trim()
+            val snippet = m.groupValues[2].trim()
+            if (isLikelyReactionEmoji(candidate) && snippet.isNotEmpty()) {
+                return ParsedReaction(normalizeEmoji(candidate), snippet, isRemoval = true)
+            }
+        }
+
+        englishNamedRemoveRegex.matchEntire(trimmed)?.let { m ->
+            val verb = m.groupValues[1].lowercase().replace(Regex("""\s+"""), " ")
+            val snippet = m.groupValues[2].trim()
+            val emoji = when (verb) {
+                "a heart" -> "❤️"
+                "a like" -> "👍"
+                "a dislike" -> "👎"
+                "a laugh" -> "😂"
+                "an emphasis" -> "‼️"
+                "a question" -> "❓"
+                else -> ""
+            }
+            if (snippet.isNotEmpty()) return ParsedReaction(emoji, snippet, isRemoval = true)
+        }
+
+        englishEmojiRemoveRegex.matchEntire(trimmed)?.let { m ->
+            val candidate = m.groupValues[1].trim()
+            val snippet = m.groupValues[2].trim()
+            if (isLikelyReactionEmoji(candidate) && snippet.isNotEmpty()) {
+                return ParsedReaction(normalizeEmoji(candidate), snippet, isRemoval = true)
+            }
+        }
 
         persianReactionRegex.matchEntire(trimmed)?.let { m ->
             val candidate = m.groupValues[1].trim()
@@ -282,9 +343,15 @@ object SmsSmartFormat {
             if (matchedIndex >= 0) {
                 smsReactionByTarget[matchedIndex] = reaction
                 hiddenIndices.add(idx)
-                latestTargetId = processed[matchedIndex].id
-                latestSmsId = current.id
-                latestIncoming = !current.isOutgoing
+                if (!reaction.isRemoval) {
+                    latestTargetId = processed[matchedIndex].id
+                    latestSmsId = current.id
+                    latestIncoming = !current.isOutgoing
+                } else if (latestTargetId == processed[matchedIndex].id) {
+                    latestTargetId = null
+                    latestSmsId = null
+                    latestIncoming = false
+                }
             }
         }
 
@@ -292,7 +359,9 @@ object SmsSmartFormat {
             val target = processed[targetIdx]
             // Respect explicit local Room selection/removal so toggling/removing never gets stuck
             if (target.id !in localReactionIds) {
-                processed[targetIdx] = target.copy(reactionEmoji = reaction.emoji)
+                processed[targetIdx] = target.copy(
+                    reactionEmoji = if (reaction.isRemoval) REMOVED_REACTION_SENTINEL else reaction.emoji,
+                )
             }
         }
 
