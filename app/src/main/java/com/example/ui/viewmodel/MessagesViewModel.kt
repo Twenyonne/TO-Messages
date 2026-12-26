@@ -33,11 +33,29 @@ import kotlinx.coroutines.launch
 sealed interface AppScreen {
     data object Conversations : AppScreen
     data object Filters : AppScreen
-    data class Chat(val threadId: Long, val address: String, val initialName: String? = null) : AppScreen
+    data class Chat(
+        val threadId: Long,
+        val address: String,
+        val initialName: String? = null,
+        val initialHighlightMessageId: Long? = null,
+        val initialSearchQuery: String? = null,
+    ) : AppScreen
     data object NewMessage : AppScreen
     data class ContactInfoView(val threadId: Long, val address: String) : AppScreen
     data object Settings : AppScreen
 }
+
+data class MessageSearchResultItem(
+    val messageId: Long,
+    val threadId: Long,
+    val address: String,
+    val displayName: String,
+    val photoUri: String?,
+    val colorIndex: Int,
+    val body: String,
+    val timestamp: Long,
+    val isOutgoing: Boolean,
+)
 
 enum class ConversationFilter { ALL, UNREAD, KNOWN, UNKNOWN, PINNED }
 
@@ -224,13 +242,74 @@ class MessagesViewModel(
         _filter.value = filter
     }
 
+    val messageSearchResults: StateFlow<List<MessageSearchResultItem>> = combine(
+        _searchQuery,
+        conversations,
+        _refreshTick,
+    ) { q, convos, _ -> q.trim() to convos }
+        .flatMapLatest { (q, convos) ->
+            if (q.isEmpty()) {
+                flowOf(emptyList())
+            } else {
+                kotlinx.coroutines.flow.flow {
+                    kotlinx.coroutines.delay(140)
+                    val convoMap = convos.associateBy { it.threadId }
+                    val hits = smsRepo.searchMessages(q, limit = 50)
+                    emit(
+                        hits.map { hit ->
+                            val c = convoMap[hit.threadId]
+                            MessageSearchResultItem(
+                                messageId = hit.messageId,
+                                threadId = hit.threadId,
+                                address = hit.address.ifBlank { c?.address.orEmpty() },
+                                displayName = c?.displayName ?: hit.address.ifBlank { "Unknown" },
+                                photoUri = c?.photoUri,
+                                colorIndex = c?.colorIndex ?: kotlin.math.abs(hit.address.hashCode()),
+                                body = hit.body,
+                                timestamp = hit.timestamp,
+                                isOutgoing = hit.isOutgoing,
+                            )
+                        }
+                    )
+                }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     fun openConversation(threadId: Long, address: String, initialName: String? = null, context: android.content.Context) {
+        openConversationAtMessage(
+            threadId = threadId,
+            address = address,
+            initialName = initialName,
+            messageId = null,
+            highlightQuery = null,
+            context = context,
+        )
+    }
+
+    fun openConversationAtMessage(
+        threadId: Long,
+        address: String,
+        initialName: String? = null,
+        messageId: Long? = null,
+        highlightQuery: String? = null,
+        context: android.content.Context,
+    ) {
         if (_activeThreadId.value != threadId) {
             _isMessagesLoaded.value = false
         }
         _activeThreadId.value = threadId
         com.example.sms.ActiveChatTracker.activeThreadId = threadId
-        _screenStack.value = listOf(AppScreen.Conversations, AppScreen.Chat(threadId, address, initialName))
+        _screenStack.value = listOf(
+            AppScreen.Conversations,
+            AppScreen.Chat(
+                threadId = threadId,
+                address = address,
+                initialName = initialName,
+                initialHighlightMessageId = messageId,
+                initialSearchQuery = highlightQuery,
+            )
+        )
         hapticManager.tapLight()
         viewModelScope.launch {
             smsRepo.markThreadRead(threadId, true)

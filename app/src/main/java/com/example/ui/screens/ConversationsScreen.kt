@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -69,8 +70,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -82,6 +86,7 @@ import com.example.ui.components.formatRelativeTimestamp
 import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.LocalIosColors
 import com.example.ui.viewmodel.ConversationFilter
+import com.example.ui.viewmodel.MessageSearchResultItem
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -105,6 +110,8 @@ fun ConversationsScreen(
     onDeleteThread: (ConversationItem) -> Unit,
     onDeleteMultiple: (Set<Long>) -> Unit,
     onMarkRead: (Long, Boolean) -> Unit,
+    messageSearchResults: List<com.example.ui.viewmodel.MessageSearchResultItem> = emptyList(),
+    onMessageResultClick: (com.example.ui.viewmodel.MessageSearchResultItem) -> Unit = {},
 ) {
     val colors = LocalIosColors.current
     val strings = LocalAppStrings.current
@@ -391,8 +398,8 @@ fun ConversationsScreen(
                     }
                 }
 
-                // Empty State (shown ONLY after SMS database finishes loading!)
-                if (isLoaded && listItems.isEmpty() && pinnedItems.isEmpty()) {
+                // Empty State (shown ONLY after SMS database finishes loading and neither chats nor messages match!)
+                if (isLoaded && listItems.isEmpty() && pinnedItems.isEmpty() && (searchQuery.isBlank() || messageSearchResults.isEmpty())) {
                     item(key = "empty") {
                         Column(
                             modifier = Modifier
@@ -431,6 +438,18 @@ fun ConversationsScreen(
                                 )
                             }
                         }
+                    }
+                }
+
+                // Chats section label when searching globally
+                if (searchQuery.isNotBlank() && listItems.isNotEmpty()) {
+                    item(key = "section_chats_header") {
+                        Text(
+                            text = "${strings.chatsSection} (${listItems.size})",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.secondaryLabel,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp),
+                        )
                     }
                 }
 
@@ -513,6 +532,31 @@ fun ConversationsScreen(
                         )
                     }
                     IosInsetDivider(startPadding = 78.dp)
+                    }
+                }
+
+                // Global SMS body matches section (Telegram-style!)
+                if (searchQuery.isNotBlank() && messageSearchResults.isNotEmpty()) {
+                    item(key = "section_messages_header") {
+                        Text(
+                            text = "${strings.messagesSection} (${messageSearchResults.size})",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.secondaryLabel,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp),
+                        )
+                    }
+                    items(
+                        items = messageSearchResults,
+                        key = { "msg_hit_${it.messageId}" },
+                    ) { hit ->
+                        Column(modifier = Modifier.animateItem()) {
+                            MessageSearchResultRow(
+                                item = hit,
+                                query = searchQuery,
+                                onClick = { onMessageResultClick(hit) },
+                            )
+                            IosInsetDivider(startPadding = 78.dp)
+                        }
                     }
                 }
             }
@@ -803,37 +847,40 @@ private fun ConversationRowContent(
             .fillMaxWidth()
             .background(colors.background)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(start = 6.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
+            .padding(start = 16.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Unread dot or selection circle
-        Box(
-            modifier = Modifier.width(20.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (isEditMode) {
+        // Edit mode selection circle slides in smoothly without reserving blank gutter in normal mode
+        AnimatedVisibility(visible = isEditMode) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
                     contentDescription = null,
                     tint = if (isSelected) colors.accentBlue else colors.tertiaryLabel,
                     modifier = Modifier.size(22.dp),
                 )
-            } else if (item.unreadCount > 0) {
+                Spacer(Modifier.width(10.dp))
+            }
+        }
+
+        // Avatar aligns flush with the 'All' pill / Search / Messages left edge; unread dot tucks cleanly in outer margin
+        Box(contentAlignment = Alignment.CenterStart) {
+            if (!isEditMode && item.unreadCount > 0) {
                 Box(
                     modifier = Modifier
-                        .size(10.dp)
+                        .offset(x = (-11).dp)
+                        .size(7.5.dp)
                         .clip(CircleShape)
                         .background(colors.accentBlue),
                 )
             }
+            IosAvatar(
+                name = item.displayName,
+                photoUri = item.photoUri,
+                colorIndex = item.colorIndex,
+                size = 50.dp,
+            )
         }
-
-        IosAvatar(
-            name = item.displayName,
-            photoUri = item.photoUri,
-            colorIndex = item.colorIndex,
-            size = 50.dp,
-        )
         Spacer(Modifier.width(12.dp))
 
         Column(modifier = Modifier.weight(1f)) {
@@ -926,3 +973,103 @@ private fun com.example.ui.theme.IosColors.accentOrangeOrGray(): Color = Color(0
 
 private fun toggleSelection(set: Set<Long>, id: Long): Set<Long> =
     if (id in set) set - id else set + id
+
+@Composable
+private fun MessageSearchResultRow(
+    item: MessageSearchResultItem,
+    query: String,
+    onClick: () -> Unit,
+) {
+    val colors = LocalIosColors.current
+    val strings = LocalAppStrings.current
+
+    val snippetText = remember(item.body) {
+        item.body
+            .replace("\r", "")
+            .replace('\n', ' ')
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+    }
+    val snippetHasRtl = remember(snippetText) {
+        snippetText.any { ch ->
+            ch in '\u0600'..'\u06FF' || ch in '\uFB50'..'\uFDFF' || ch in '\uFE70'..'\uFEFF'
+        }
+    }
+    val highlightedSnippet = remember(snippetText, query, colors.accentBlue) {
+        val ranges = findNormalizedMatchRanges(snippetText, query)
+        buildAnnotatedString {
+            append(snippetText)
+            ranges.forEach { range ->
+                addStyle(
+                    style = SpanStyle(
+                        color = colors.accentBlue,
+                        fontWeight = FontWeight.SemiBold,
+                        background = colors.accentBlue.copy(alpha = 0.14f),
+                    ),
+                    start = range.first,
+                    end = (range.last + 1).coerceAtMost(snippetText.length),
+                )
+            }
+        }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(colors.background)
+            .clickable(onClick = onClick)
+            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp)
+            .testTag("message_search_result_${item.messageId}"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IosAvatar(
+            name = item.displayName,
+            photoUri = item.photoUri,
+            colorIndex = item.colorIndex,
+            size = 48.dp,
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = item.displayName,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = colors.label,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = formatRelativeTimestamp(item.timestamp, strings),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                    color = colors.secondaryLabel,
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = colors.tertiaryLabel,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = highlightedSnippet,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 14.sp,
+                    lineHeight = 19.sp,
+                    textDirection = if (snippetHasRtl) TextDirection.Rtl else TextDirection.Ltr,
+                    textAlign = if (snippetHasRtl) TextAlign.Right else TextAlign.Left,
+                ),
+                color = colors.secondaryLabel,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+

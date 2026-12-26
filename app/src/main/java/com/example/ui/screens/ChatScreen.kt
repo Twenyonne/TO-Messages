@@ -8,6 +8,7 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -50,9 +51,13 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -65,7 +70,12 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SimCard
+import androidx.compose.material.icons.rounded.UnfoldLess
+import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -107,9 +117,13 @@ import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.ParagraphStyle
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
@@ -157,6 +171,8 @@ fun ChatScreen(
     defaultSmsSubId: Int,
     preferredSubId: Int,
     chatBackgroundKey: String? = null,
+    initialHighlightMessageId: Long? = null,
+    initialSearchQuery: String? = null,
     activeEffect: SendEffect?,
     onClearEffect: () -> Unit,
     onBack: () -> Unit,
@@ -185,12 +201,88 @@ fun ChatScreen(
     var showTechnicalErrorDetails by remember { mutableStateOf(false) }
     var showPlusSheet by remember { mutableStateOf(false) }
     var showEffectSheet by remember { mutableStateOf(false) }
+
+    // Telegram-style in-chat search state
+    var isSearchActive by remember(threadId, initialSearchQuery) {
+        mutableStateOf(!initialSearchQuery.isNullOrBlank())
+    }
+    var chatSearchQuery by remember(threadId, initialSearchQuery) {
+        mutableStateOf(initialSearchQuery.orEmpty())
+    }
+    val searchFocusRequester = remember { FocusRequester() }
+    var hasAppliedInitialHighlight by remember(threadId, initialHighlightMessageId) {
+        mutableStateOf(false)
+    }
+
+    val searchMatchIndices = remember(messages, chatSearchQuery, isSearchActive) {
+        if (!isSearchActive || chatSearchQuery.isBlank()) {
+            emptyList()
+        } else {
+            val normQuery = normalizeSearchText(chatSearchQuery)
+            if (normQuery.isEmpty()) {
+                emptyList()
+            } else {
+                messages.mapIndexedNotNull { index, msg ->
+                    if (normalizeSearchText(msg.body).contains(normQuery)) index else null
+                }
+            }
+        }
+    }
+
+    var activeMatchPos by remember(threadId, chatSearchQuery) {
+        mutableStateOf(-1)
+    }
+
+    // Keep activeMatchPos valid and honor initialHighlightMessageId once loaded
+    LaunchedEffect(isLoaded, isSearchActive, chatSearchQuery, searchMatchIndices, initialHighlightMessageId) {
+        if (!isSearchActive || searchMatchIndices.isEmpty()) {
+            activeMatchPos = -1
+            return@LaunchedEffect
+        }
+        if (!hasAppliedInitialHighlight && initialHighlightMessageId != null) {
+            val hitPos = searchMatchIndices.indexOfFirst { messages.getOrNull(it)?.id == initialHighlightMessageId }
+            if (hitPos >= 0) {
+                activeMatchPos = hitPos
+                hasAppliedInitialHighlight = true
+                return@LaunchedEffect
+            }
+        }
+        if (activeMatchPos !in searchMatchIndices.indices) {
+            activeMatchPos = searchMatchIndices.lastIndex
+        }
+    }
+
+    // Auto-scroll to active search hit smoothly
+    LaunchedEffect(isLoaded, isSearchActive, searchMatchIndices, activeMatchPos) {
+        if (isLoaded && isSearchActive && activeMatchPos in searchMatchIndices.indices) {
+            val targetIdx = searchMatchIndices[activeMatchPos]
+            if (targetIdx in messages.indices) {
+                listState.animateScrollToItem(targetIdx)
+            }
+        }
+    }
+
+    // Auto-focus in-chat search field when opened via search button (not when jumping directly from global hit)
+    LaunchedEffect(isSearchActive) {
+        if (isSearchActive && initialHighlightMessageId == null) {
+            delay(80)
+            try {
+                searchFocusRequester.requestFocus()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     BackHandler {
         when {
             selectedMessageForTapback != null -> selectedMessageForTapback = null
             failedMessageForSheet != null -> failedMessageForSheet = null
             showEffectSheet -> showEffectSheet = false
             showPlusSheet -> showPlusSheet = false
+            isSearchActive -> {
+                isSearchActive = false
+                chatSearchQuery = ""
+            }
             else -> {
                 onSaveDraft(draft)
                 onBack()
@@ -228,15 +320,17 @@ fun ChatScreen(
     }
     val sendAccent = if (effectiveBubbleStyle == BubbleStyle.SMS_GREEN) colors.accentGreen else colors.accentBlue
 
-    // Open instantaneously at the latest message; only animate scroll when new messages arrive
+    // Open instantaneously at the latest message; skip auto-jump when opening at a search result
     var hasPositionedBottom by remember(threadId) { mutableStateOf(false) }
     var lastObservedCount by remember(threadId) { mutableStateOf(0) }
     LaunchedEffect(threadId, messages.size) {
         if (messages.isNotEmpty()) {
             if (!hasPositionedBottom) {
-                listState.scrollToItem(messages.lastIndex, scrollOffset = 10_000)
+                if (initialHighlightMessageId == null && !isSearchActive) {
+                    listState.scrollToItem(messages.lastIndex, scrollOffset = 10_000)
+                }
                 hasPositionedBottom = true
-            } else if (messages.size > lastObservedCount) {
+            } else if (messages.size > lastObservedCount && !isSearchActive) {
                 listState.animateScrollToItem(messages.lastIndex, scrollOffset = 10_000)
             }
             lastObservedCount = messages.size
@@ -267,18 +361,18 @@ fun ChatScreen(
         if (colors.isDark) {
             HazeStyle(
                 backgroundColor = Color(0xFF141416),
-                tint = HazeTint(Color(0xFF141416).copy(alpha = 0.66f)),
-                blurRadius = 22.dp,
-                noiseFactor = 0.04f,
-                fallbackTint = HazeTint(Color(0xFF141416).copy(alpha = 0.88f)),
+                tint = HazeTint(Color(0xFF141416).copy(alpha = 0.44f)),
+                blurRadius = 24.dp,
+                noiseFactor = 0.05f,
+                fallbackTint = HazeTint(Color(0xFF141416).copy(alpha = 0.80f)),
             )
         } else {
             HazeStyle(
                 backgroundColor = Color.White,
-                tint = HazeTint(Color.White.copy(alpha = 0.68f)),
-                blurRadius = 22.dp,
-                noiseFactor = 0.04f,
-                fallbackTint = HazeTint(Color.White.copy(alpha = 0.88f)),
+                tint = HazeTint(Color.White.copy(alpha = 0.44f)),
+                blurRadius = 24.dp,
+                noiseFactor = 0.05f,
+                fallbackTint = HazeTint(Color.White.copy(alpha = 0.80f)),
             )
         }
     }
@@ -464,6 +558,8 @@ fun ChatScreen(
                                     revealFraction = (timestampRevealPx.value / maxRevealPx).coerceIn(0f, 1f),
                                     isLastOutgoing = msg.id == lastOutgoingId,
                                     activeSims = activeSims,
+                                    highlightQuery = if (isSearchActive) chatSearchQuery else "",
+                                    isActiveSearchMatch = isSearchActive && searchMatchIndices.getOrNull(activeMatchPos) == index,
                                     onLongPress = { selectedMessageForTapback = msg },
                                     onReplySwipe = { replyingTo = msg },
                                     onFailedTap = {
@@ -488,78 +584,201 @@ fun ChatScreen(
                     .hazeEffect(state = hazeState, style = glassBarStyle)
                     .windowInsetsPadding(WindowInsets.statusBars),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(64.dp)
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(
-                        onClick = {
-                            onSaveDraft(draft)
-                            onBack()
-                        },
-                        modifier = Modifier.testTag("chat_back_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBackIos,
-                            contentDescription = "Back",
-                            tint = colors.accentBlue,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-
-                    // Centered Avatar + Name -> opens ContactInfo
-                    Column(
+                if (isSearchActive) {
+                    val searchPillFill = if (colors.isDark) Color(0xFF28282C).copy(alpha = 0.78f) else Color.White.copy(alpha = 0.80f)
+                    val searchPillBorder = if (colors.isDark) Color.White.copy(alpha = 0.22f) else colors.separator.copy(alpha = 0.42f)
+                    val searchHasRtl = remember(chatSearchQuery) { containsRtlScript(chatSearchQuery) }
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onOpenContactInfo() }
-                            .padding(vertical = 4.dp)
-                            .testTag("chat_header_info_button"),
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                            .fillMaxWidth()
+                            .height(58.dp)
+                            .padding(start = 10.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        IosAvatar(
-                            name = displayName,
-                            photoUri = photoUri,
-                            colorIndex = colorIndex,
-                            size = 34.dp,
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = displayName,
-                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
-                                color = colors.label,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(38.dp)
+                                .clip(RoundedCornerShape(19.dp))
+                                .border(0.85.dp, searchPillBorder, RoundedCornerShape(19.dp))
+                                .background(searchPillFill)
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                contentDescription = null,
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = strings.searchInChat,
                                 tint = colors.secondaryLabel,
-                                modifier = Modifier.size(13.dp),
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (chatSearchQuery.isEmpty()) {
+                                    Text(
+                                        text = strings.searchInChat,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+                                        color = colors.secondaryLabel,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                BasicTextField(
+                                    value = chatSearchQuery,
+                                    onValueChange = { chatSearchQuery = it },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = 15.sp,
+                                        color = colors.label,
+                                        textDirection = if (searchHasRtl) TextDirection.Rtl else TextDirection.Ltr,
+                                    ),
+                                    cursorBrush = SolidColor(colors.accentBlue),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    keyboardActions = KeyboardActions(
+                                        onSearch = {
+                                            if (searchMatchIndices.isNotEmpty()) {
+                                                activeMatchPos = if (activeMatchPos > 0) activeMatchPos - 1 else searchMatchIndices.lastIndex
+                                            }
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .focusRequester(searchFocusRequester)
+                                        .testTag("chat_search_input"),
+                                )
+                            }
+                            if (chatSearchQuery.isNotEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.secondaryLabel.copy(alpha = 0.25f))
+                                        .clickable { chatSearchQuery = "" }
+                                        .testTag("chat_search_clear_button"),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = strings.cancel,
+                                        tint = colors.label,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                isSearchActive = false
+                                chatSearchQuery = ""
+                            },
+                            modifier = Modifier.testTag("chat_search_cancel_button"),
+                        ) {
+                            Text(
+                                text = strings.cancel,
+                                color = colors.accentBlue,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
                             )
                         }
                     }
-
-                    IconButton(
-                        onClick = {
-                            val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$address"))
-                            try {
-                                context.startActivity(dialIntent)
-                            } catch (_: Exception) {
-                            }
-                        },
-                        modifier = Modifier.testTag("chat_call_button"),
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(64.dp)
+                            .padding(horizontal = 4.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Call,
-                            contentDescription = strings.call,
-                            tint = colors.accentBlue,
-                            modifier = Modifier.size(22.dp),
-                        )
+                        IconButton(
+                            onClick = {
+                                onSaveDraft(draft)
+                                onBack()
+                            },
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .testTag("chat_back_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBackIos,
+                                contentDescription = "Back",
+                                tint = colors.accentBlue,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+
+                        // Centered Avatar + Name -> opens ContactInfo (balanced cleanly regardless of trailing buttons)
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 96.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onOpenContactInfo() }
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                .testTag("chat_header_info_button"),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            IosAvatar(
+                                name = displayName,
+                                photoUri = photoUri,
+                                colorIndex = colorIndex,
+                                size = 34.dp,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = displayName,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                                    color = colors.label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = colors.secondaryLabel,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.align(Alignment.CenterEnd),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(
+                                onClick = { isSearchActive = true },
+                                modifier = Modifier.testTag("chat_search_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = strings.searchInChat,
+                                    tint = colors.accentBlue,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$address"))
+                                    try {
+                                        context.startActivity(dialIntent)
+                                    } catch (_: Exception) {
+                                    }
+                                },
+                                modifier = Modifier.testTag("chat_call_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Call,
+                                    contentDescription = strings.call,
+                                    tint = colors.accentBlue,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                        }
                     }
                 }
                 HorizontalDivider(
@@ -580,14 +799,69 @@ fun ChatScreen(
             ) {
                 // Luminous subtle top glass highlight line
                 HorizontalDivider(
-                    thickness = 0.6.dp,
-                    color = if (colors.isDark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.72f),
+                    thickness = 0.65.dp,
+                    color = if (colors.isDark) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.84f),
                 )
                 HorizontalDivider(
                     thickness = 0.5.dp,
-                    color = if (colors.isDark) Color.Black.copy(alpha = 0.25f) else colors.separator.copy(alpha = 0.28f),
+                    color = if (colors.isDark) Color.Black.copy(alpha = 0.22f) else colors.separator.copy(alpha = 0.22f),
                 )
 
+                if (isSearchActive) {
+                    // Telegram-style frosted glass search match navigator bar
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .height(52.dp)
+                            .padding(start = 16.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val counterText = when {
+                            chatSearchQuery.isBlank() -> strings.searchInChat
+                            searchMatchIndices.isEmpty() -> strings.noMatches
+                            else -> "${activeMatchPos + 1} / ${searchMatchIndices.size}"
+                        }
+                        Text(
+                            text = counterText,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 15.sp,
+                                fontWeight = if (searchMatchIndices.isNotEmpty()) FontWeight.SemiBold else FontWeight.Normal,
+                            ),
+                            color = if (searchMatchIndices.isNotEmpty()) colors.label else colors.secondaryLabel,
+                            modifier = Modifier.weight(1f),
+                        )
+                        val hasHits = searchMatchIndices.isNotEmpty()
+                        IconButton(
+                            enabled = hasHits,
+                            onClick = {
+                                activeMatchPos = if (activeMatchPos > 0) activeMatchPos - 1 else searchMatchIndices.lastIndex
+                            },
+                            modifier = Modifier.testTag("chat_search_prev_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowUp,
+                                contentDescription = "Previous match",
+                                tint = if (hasHits) colors.accentBlue else colors.tertiaryLabel,
+                                modifier = Modifier.size(28.dp),
+                            )
+                        }
+                        IconButton(
+                            enabled = hasHits,
+                            onClick = {
+                                activeMatchPos = if (activeMatchPos < searchMatchIndices.lastIndex) activeMatchPos + 1 else 0
+                            },
+                            modifier = Modifier.testTag("chat_search_next_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Next match",
+                                tint = if (hasHits) colors.accentBlue else colors.tertiaryLabel,
+                                modifier = Modifier.size(28.dp),
+                            )
+                        }
+                    }
+                } else {
                 // Inline Reply Preview Bar
                 AnimatedVisibility(visible = replyingTo != null) {
                     replyingTo?.let { target ->
@@ -675,17 +949,17 @@ fun ChatScreen(
                                     .clip(CircleShape)
                                     .background(
                                         when {
-                                            isSelected -> sendAccent.copy(alpha = if (colors.isDark) 0.22f else 0.14f)
-                                            colors.isDark -> Color.White.copy(alpha = 0.10f)
-                                            else -> Color.White.copy(alpha = 0.62f)
+                                            isSelected -> sendAccent.copy(alpha = if (colors.isDark) 0.24f else 0.16f)
+                                            colors.isDark -> Color.White.copy(alpha = 0.09f)
+                                            else -> Color.White.copy(alpha = 0.50f)
                                         }
                                     )
                                     .border(
                                         width = 0.75.dp,
                                         color = when {
                                             isSelected -> sendAccent.copy(alpha = 0.35f)
-                                            colors.isDark -> Color.White.copy(alpha = 0.14f)
-                                            else -> colors.separator.copy(alpha = 0.35f)
+                                            colors.isDark -> Color.White.copy(alpha = 0.16f)
+                                            else -> colors.separator.copy(alpha = 0.30f)
                                         },
                                         shape = CircleShape,
                                     )
@@ -716,15 +990,15 @@ fun ChatScreen(
 
                 // Slim authentic frosted-glass iOS Composer Bar (~38dp single-line pill)
                 val isSingleLineDraft = draft.length < 28 && !draft.contains('\n')
-                val pillFill = if (colors.isDark) Color(0xFF28282C).copy(alpha = 0.85f) else Color.White.copy(alpha = 0.86f)
+                val pillFill = if (colors.isDark) Color(0xFF28282C).copy(alpha = 0.76f) else Color.White.copy(alpha = 0.78f)
                 val pillBorderBrush = remember(colors.isDark, colors.separator) {
                     if (colors.isDark) {
                         Brush.verticalGradient(
-                            listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.08f))
+                            listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.10f))
                         )
                     } else {
                         Brush.verticalGradient(
-                            listOf(Color.White.copy(alpha = 0.92f), colors.separator.copy(alpha = 0.55f))
+                            listOf(Color.White.copy(alpha = 0.96f), colors.separator.copy(alpha = 0.45f))
                         )
                     }
                 }
@@ -740,10 +1014,10 @@ fun ChatScreen(
                         modifier = Modifier
                             .size(34.dp)
                             .clip(CircleShape)
-                            .background(if (colors.isDark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.72f))
+                            .background(if (colors.isDark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.56f))
                             .border(
                                 width = 0.75.dp,
-                                color = if (colors.isDark) Color.White.copy(alpha = 0.18f) else colors.separator.copy(alpha = 0.45f),
+                                color = if (colors.isDark) Color.White.copy(alpha = 0.20f) else colors.separator.copy(alpha = 0.35f),
                                 shape = CircleShape,
                             )
                             .clickable { showPlusSheet = true }
@@ -851,17 +1125,25 @@ fun ChatScreen(
                         }
                     }
                 }
+                }
             }
         }
 
-        // Long-press Tapback + Context Menu Overlay
+        // Long-press Tapback + Context Menu Overlay with animated full-message expansion
         AnimatedVisibility(
             visible = selectedMessageForTapback != null,
-            enter = fadeIn(tween(150)),
-            exit = fadeOut(tween(120)),
+            enter = fadeIn(tween(170)),
+            exit = fadeOut(tween(130)),
         ) {
             val target = selectedMessageForTapback
             if (target != null) {
+                var isExpanded by remember(target.id) { mutableStateOf(false) }
+                var isOverflowing by remember(target.id) { mutableStateOf(false) }
+                val previewFormatted = remember(target.body) { buildFormattedBubbleText(target.body) }
+                val previewScroll = rememberScrollState()
+                val tailPadStart = if (!target.isOutgoing) 18.dp else 13.dp
+                val tailPadEnd = if (target.isOutgoing) 18.dp else 13.dp
+
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -875,7 +1157,9 @@ fun ChatScreen(
                 ) {
                     Column(
                         modifier = Modifier
-                            .padding(horizontal = 24.dp)
+                            .windowInsetsPadding(WindowInsets.statusBars)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 20.dp, vertical = 16.dp)
                             .widthIn(max = 320.dp),
                         horizontalAlignment = if (target.isOutgoing) Alignment.End else Alignment.Start,
                     ) {
@@ -883,7 +1167,7 @@ fun ChatScreen(
                         Surface(
                             modifier = Modifier
                                 .shadow(12.dp, CircleShape)
-                                .animateEnterExit(enter = scaleIn(spring(dampingRatio = 0.6f))),
+                                .animateEnterExit(enter = scaleIn(spring(dampingRatio = 0.62f))),
                             shape = CircleShape,
                             color = colors.tapbackPillBg,
                         ) {
@@ -914,7 +1198,7 @@ fun ChatScreen(
 
                         Spacer(Modifier.height(10.dp))
 
-                        // Highlighted preview of the message
+                        // Highlighted preview bubble — smoothly expands on tap or "Show Full Message"
                         Box(
                             modifier = Modifier
                                 .clip(IosBubbleShape(target.isOutgoing, showTail = true))
@@ -922,14 +1206,37 @@ fun ChatScreen(
                                     if (target.isOutgoing) it.background(outgoingBrush)
                                     else it.background(colors.incomingBubble)
                                 }
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                                .animateContentSize(
+                                    animationSpec = spring(
+                                        dampingRatio = 0.80f,
+                                        stiffness = Spring.StiffnessMediumLow,
+                                    )
+                                )
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    enabled = isOverflowing || isExpanded,
+                                ) {
+                                    isExpanded = !isExpanded
+                                }
+                                .heightIn(max = if (isExpanded) 380.dp else 140.dp)
+                                .let { if (isExpanded) it.verticalScroll(previewScroll) else it }
+                                .padding(start = tailPadStart, end = tailPadEnd, top = 10.dp, bottom = 10.dp),
                         ) {
                             Text(
-                                text = target.body,
+                                text = previewFormatted,
                                 color = if (target.isOutgoing) Color.White else colors.incomingText,
-                                style = MaterialTheme.typography.bodyLarge,
-                                maxLines = 4,
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontSize = 16.sp,
+                                    lineHeight = 22.sp,
+                                ),
+                                maxLines = if (isExpanded) Int.MAX_VALUE else 4,
                                 overflow = TextOverflow.Ellipsis,
+                                onTextLayout = { result ->
+                                    if (!isExpanded && result.hasVisualOverflow) {
+                                        isOverflowing = true
+                                    }
+                                },
                             )
                         }
 
@@ -940,10 +1247,25 @@ fun ChatScreen(
                             shape = RoundedCornerShape(14.dp),
                             color = colors.tapbackPillBg,
                             modifier = Modifier
-                                .width(220.dp)
-                                .shadow(12.dp, RoundedCornerShape(14.dp)),
+                                .width(232.dp)
+                                .shadow(12.dp, RoundedCornerShape(14.dp))
+                                .animateEnterExit(
+                                    enter = scaleIn(
+                                        initialScale = 0.90f,
+                                        animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMedium),
+                                    ) + fadeIn(tween(150))
+                                ),
                         ) {
                             Column {
+                                if (isOverflowing || isExpanded) {
+                                    ContextMenuRow(
+                                        label = if (isExpanded) strings.showLess else strings.showFullMessage,
+                                        icon = if (isExpanded) Icons.Rounded.UnfoldLess else Icons.Rounded.UnfoldMore,
+                                        tint = colors.accentBlue,
+                                        onClick = { isExpanded = !isExpanded },
+                                    )
+                                    IosInsetDivider(startPadding = 0.dp)
+                                }
                                 ContextMenuRow(
                                     label = strings.reply,
                                     icon = Icons.AutoMirrored.Rounded.Reply,
@@ -1307,6 +1629,8 @@ private fun MessageBubbleRow(
     revealFraction: Float,
     isLastOutgoing: Boolean,
     activeSims: List<SimCardInfo>,
+    highlightQuery: String = "",
+    isActiveSearchMatch: Boolean = false,
     onLongPress: () -> Unit,
     onReplySwipe: () -> Unit,
     onFailedTap: () -> Unit,
@@ -1449,29 +1773,12 @@ private fun MessageBubbleRow(
                         } else {
                             // Single Text with per-line ParagraphStyle ensures every line shares one exact layout edge
                             // while isolating URLs, USSD codes (*9*4#), dates and times so they never flip in Persian text.
-                            val annotated = remember(cleanedLines, hasAnyRtl) {
-                                buildAnnotatedString {
-                                    cleanedLines.forEachIndexed { idx, rawLine ->
-                                        val lineIsRtl = if (rawLine.isBlank()) hasAnyRtl else containsRtlScript(rawLine)
-                                        val displayLine = if (lineIsRtl) {
-                                            isolateLtrTokensInRtlLine(rawLine)
-                                        } else {
-                                            rawLine
-                                        }
-                                        withStyle(
-                                            ParagraphStyle(
-                                                textAlign = if (hasAnyRtl) TextAlign.Right else TextAlign.Left,
-                                                textDirection = if (lineIsRtl) TextDirection.Rtl else TextDirection.Ltr,
-                                                lineHeight = 22.sp,
-                                            )
-                                        ) {
-                                            append(displayLine.ifEmpty { " " })
-                                        }
-                                        if (idx < cleanedLines.lastIndex) {
-                                            append('\n')
-                                        }
-                                    }
-                                }
+                            val annotated = remember(message.body, highlightQuery, isActiveSearchMatch) {
+                                buildFormattedBubbleText(
+                                    rawBody = message.body,
+                                    highlightQuery = highlightQuery,
+                                    isActiveMatch = isActiveSearchMatch,
+                                )
                             }
                             Text(
                                 text = annotated,
@@ -1640,4 +1947,95 @@ private fun cleanLineForDisplay(raw: String): String = raw
 private fun isolateLtrTokensInRtlLine(line: String): String =
     INLINE_LTR_TOKEN_REGEX.replace(line) { match -> "\u2066${match.value}\u2069" }
 
+private fun buildFormattedBubbleText(
+    rawBody: String,
+    highlightQuery: String = "",
+    isActiveMatch: Boolean = false,
+) = buildAnnotatedString {
+    val cleanedLines = rawBody.split('\n').map(::cleanLineForDisplay)
+    val hasAnyRtl = containsRtlScript(cleanedLines.joinToString("\n"))
+    val matchBg = if (isActiveMatch) Color(0xFFFFD60A).copy(alpha = 0.72f) else Color(0xFFFFD60A).copy(alpha = 0.30f)
+    val matchFg = Color(0xFF1C1C1E)
+    cleanedLines.forEach { rawLine ->
+        val lineIsRtl = if (rawLine.isBlank()) hasAnyRtl else containsRtlScript(rawLine)
+        val displayLine = if (lineIsRtl) {
+            isolateLtrTokensInRtlLine(rawLine)
+        } else {
+            rawLine
+        }
+        val textToAppend = displayLine.ifEmpty { " " }
+        val paraStart = length
+        // ParagraphStyle already separates consecutive paragraphs cleanly — no extra append('\n') needed
+        withStyle(
+            ParagraphStyle(
+                textAlign = if (hasAnyRtl) TextAlign.Right else TextAlign.Left,
+                textDirection = if (lineIsRtl) TextDirection.Rtl else TextDirection.Ltr,
+                lineHeight = 22.sp,
+            )
+        ) {
+            append(textToAppend)
+        }
+        if (highlightQuery.isNotBlank() && displayLine.isNotEmpty()) {
+            val ranges = findNormalizedMatchRanges(textToAppend, highlightQuery)
+            ranges.forEach { range ->
+                addStyle(
+                    style = SpanStyle(
+                        background = matchBg,
+                        color = matchFg,
+                        fontWeight = if (isActiveMatch) FontWeight.SemiBold else FontWeight.Normal,
+                    ),
+                    start = paraStart + range.first,
+                    end = paraStart + (range.last + 1).coerceAtMost(textToAppend.length),
+                )
+            }
+        }
+    }
+}
 
+private fun normalizeSearchChar(ch: Char): Char? = when (ch) {
+    '\u200B', '\u200E', '\u200F', '\u202A', '\u202B', '\u202C', '\u202D', '\u202E',
+    '\u2066', '\u2067', '\u2068', '\u2069', '\r' -> null
+    'ي', 'ى', 'ئ' -> 'ی'
+    'ك' -> 'ک'
+    'أ', 'إ', 'آ' -> 'ا'
+    'ة' -> 'ه'
+    in '۰'..'۹' -> ('0'.code + (ch.code - '۰'.code)).toChar()
+    in '٠'..'٩' -> ('0'.code + (ch.code - '٠'.code)).toChar()
+    else -> ch.lowercaseChar()
+}
+
+internal fun normalizeSearchText(raw: String): String {
+    val sb = StringBuilder(raw.length)
+    for (ch in raw) {
+        normalizeSearchChar(ch)?.let { sb.append(it) }
+    }
+    return sb.toString().trim()
+}
+
+internal fun findNormalizedMatchRanges(text: String, query: String): List<IntRange> {
+    val normQuery = normalizeSearchText(query)
+    if (normQuery.isEmpty() || text.isEmpty()) return emptyList()
+    val normChars = StringBuilder(text.length)
+    val origIndices = IntArray(text.length)
+    var normLen = 0
+    for (i in text.indices) {
+        val mapped = normalizeSearchChar(text[i])
+        if (mapped != null) {
+            normChars.append(mapped)
+            origIndices[normLen] = i
+            normLen++
+        }
+    }
+    val normText = normChars.toString()
+    val ranges = mutableListOf<IntRange>()
+    var searchFrom = 0
+    while (searchFrom <= normText.length - normQuery.length) {
+        val found = normText.indexOf(normQuery, startIndex = searchFrom)
+        if (found < 0) break
+        val origStart = origIndices[found]
+        val origEnd = origIndices[found + normQuery.length - 1]
+        ranges.add(origStart..origEnd)
+        searchFrom = found + normQuery.length
+    }
+    return ranges
+}

@@ -227,6 +227,79 @@ class SmsRepository(
         return map
     }
 
+    suspend fun searchMessages(query: String, limit: Int = 50): List<MessageSearchResult> = withContext(Dispatchers.IO) {
+        val normQuery = normalizeForSearch(query)
+        if (normQuery.isEmpty()) return@withContext emptyList()
+        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) {
+            return@withContext emptyList()
+        }
+
+        val results = ArrayList<MessageSearchResult>(minOf(limit, 32))
+        val projection = arrayOf(
+            Telephony.Sms._ID,
+            Telephony.Sms.THREAD_ID,
+            Telephony.Sms.ADDRESS,
+            Telephony.Sms.BODY,
+            Telephony.Sms.DATE,
+            Telephony.Sms.TYPE,
+        )
+
+        try {
+            resolver.query(
+                Telephony.Sms.CONTENT_URI,
+                projection,
+                null,
+                null,
+                "${Telephony.Sms.DATE} DESC",
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndexOrThrow(Telephony.Sms._ID)
+                val threadIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.THREAD_ID)
+                val addrIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.ADDRESS)
+                val bodyIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.BODY)
+                val dateIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.DATE)
+                val typeIdx = cursor.getColumnIndexOrThrow(Telephony.Sms.TYPE)
+
+                while (cursor.moveToNext() && results.size < limit) {
+                    if (cursor.isNull(threadIdx)) continue
+                    val rawBody = cursor.getString(bodyIdx).orEmpty()
+                    if (rawBody.isBlank()) continue
+                    if (SmsSmartFormat.parseReaction(rawBody) != null) continue
+                    val displayBody = SmsSmartFormat.cleanPreviewForList(rawBody)
+                    if (!normalizeForSearch(displayBody).contains(normQuery)) continue
+
+                    results.add(
+                        MessageSearchResult(
+                            messageId = cursor.getLong(idIdx),
+                            threadId = cursor.getLong(threadIdx),
+                            address = cursor.getString(addrIdx).orEmpty(),
+                            body = displayBody,
+                            timestamp = cursor.getLong(dateIdx),
+                            isOutgoing = cursor.getInt(typeIdx) != Telephony.Sms.MESSAGE_TYPE_INBOX,
+                        )
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("SmsRepository", "Error searching messages", e)
+        }
+        results
+    }
+
+    private fun normalizeForSearch(raw: String): String {
+        val sb = StringBuilder(raw.length)
+        for (ch in raw.lowercase()) {
+            when (ch) {
+                'ي', 'ى' -> sb.append('ی')
+                'ك' -> sb.append('ک')
+                in '۰'..'۹' -> sb.append('0' + (ch - '۰'))
+                in '٠'..'٩' -> sb.append('0' + (ch - '٠'))
+                '\u200B', '\u200E', '\u200F', '\r' -> Unit
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString().trim()
+    }
+
     suspend fun loadMessagesForThread(threadId: Long): List<RawSmsMessage> = withContext(Dispatchers.IO) {
         if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) {
             return@withContext emptyList()
@@ -806,5 +879,14 @@ class SmsRepository(
         val status: MessageDeliveryStatus,
         val subId: Int,
         val errorCode: Int = 0,
+    )
+
+    data class MessageSearchResult(
+        val messageId: Long,
+        val threadId: Long,
+        val address: String,
+        val body: String,
+        val timestamp: Long,
+        val isOutgoing: Boolean,
     )
 }

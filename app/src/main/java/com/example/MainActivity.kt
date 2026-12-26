@@ -99,6 +99,7 @@ class MainActivity : ComponentActivity() {
             val sendError by vm.sendError.collectAsStateWithLifecycle()
             val isConversationsLoaded by vm.isConversationsLoaded.collectAsStateWithLifecycle()
             val isMessagesLoaded by vm.isMessagesLoaded.collectAsStateWithLifecycle()
+            val messageSearchResults by vm.messageSearchResults.collectAsStateWithLifecycle()
 
             val permissionsLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -249,6 +250,17 @@ class MainActivity : ComponentActivity() {
                                 onDeleteThread = { vm.deleteThread(it.threadId) },
                                 onDeleteMultiple = vm::deleteThreads,
                                 onMarkRead = vm::markThreadRead,
+                                messageSearchResults = messageSearchResults,
+                                onMessageResultClick = { hit ->
+                                    vm.openConversationAtMessage(
+                                        threadId = hit.threadId,
+                                        address = hit.address,
+                                        initialName = hit.displayName,
+                                        messageId = hit.messageId,
+                                        highlightQuery = searchQuery.trim(),
+                                        context = context,
+                                    )
+                                },
                             )
                         }
 
@@ -279,6 +291,8 @@ class MainActivity : ComponentActivity() {
                                 preferredSubId = activeThreadMeta?.preferredSubId ?: convo?.preferredSubId ?: -1,
                                 chatBackgroundKey = activeThreadMeta?.chatBackgroundKey ?: convo?.chatBackgroundKey,
                                 activeEffect = activeEffect,
+                                initialHighlightMessageId = target.initialHighlightMessageId,
+                                initialSearchQuery = target.initialSearchQuery,
                                 onClearEffect = vm::clearActiveEffect,
                                 onBack = vm::navigateBack,
                                 onOpenContactInfo = {
