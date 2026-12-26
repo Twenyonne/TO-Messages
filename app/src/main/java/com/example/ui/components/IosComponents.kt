@@ -83,7 +83,8 @@ class IosBubbleShape(
         density: Density,
     ): Outline {
         val r = with(density) { cornerRadiusDp.toPx() }.coerceAtMost(minOf(size.width, size.height) / 2f)
-        val tw = if (showTail) with(density) { tailWidthDp.toPx() } else 0f
+        // Always reserve tail margin so tail and non-tail bubbles align on one exact vertical edge (iOS Messages behavior)
+        val tw = with(density) { tailWidthDp.toPx() }
         val effectiveIsRight = if (layoutDirection == LayoutDirection.Rtl) !isOutgoing else isOutgoing
 
         val path = Path().apply {

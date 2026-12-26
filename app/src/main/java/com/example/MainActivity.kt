@@ -39,6 +39,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -185,7 +186,7 @@ class MainActivity : ComponentActivity() {
                         isDraggingBack = true
                         lastVelocitySign = 0f
                     }
-                    lastVelocitySign = delta
+                    lastVelocitySign = lastVelocitySign * 0.5f + delta * 0.5f
                     val next = (dragOffsetPx.value + delta).coerceIn(0f, latestWidthPx)
                     scope.launch(start = CoroutineStart.UNDISPATCHED) {
                         dragOffsetPx.snapTo(next)
@@ -193,12 +194,17 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val handleSwipeBackEnd: () -> Unit = {
-                    val shouldPop = dragOffsetPx.value > latestWidthPx * 0.28f || lastVelocitySign > 9f
+                    val shouldPop = dragOffsetPx.value > latestWidthPx * 0.25f || lastVelocitySign > 7f
                     scope.launch {
                         if (shouldPop) {
-                            dragOffsetPx.animateTo(latestWidthPx, tween(200, easing = iosSlideEasing))
-                            skipNextTransition = true
-                            vm.navigateBack()
+                            dragOffsetPx.animateTo(latestWidthPx, tween(190, easing = iosSlideEasing))
+                            // Atomic state swap prevents the 1-frame jump where the new screen renders off-screen
+                            Snapshot.withMutableSnapshot {
+                                skipNextTransition = true
+                                isDraggingBack = false
+                                vm.navigateBack()
+                            }
+                            dragOffsetPx.snapTo(0f)
                         } else {
                             dragOffsetPx.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMedium))
                             isDraggingBack = false

@@ -10,19 +10,27 @@ object SmsSmartFormat {
     private const val MAX_REPLY_SNIPPET = 28
 
     private val persianReactionRegex = Regex("""^(.{1,4})\s+روی\s+[«"“](.+?)[»"”]\s*$""")
+    private val persianGoogleReactionRegex = Regex("""^واکنش\s+(.{1,4})\s+به\s+[«"“](.+?)[»"”]\s*$""")
     private val englishNamedReactionRegex = Regex(
         """^(Loved|Liked|Disliked|Laughed at|Emphasized|Questioned)\s+[“"«](.+?)[”"»]\s*$""",
         RegexOption.IGNORE_CASE,
     )
+    private val googleMessagesReactionRegex = Regex(
+        """^Reacted\s+(.{1,4})\s+to\s+[“"«](.+?)[”"»]\s*$""",
+        RegexOption.IGNORE_CASE,
+    )
     private val englishEmojiReactionRegex = Regex("""^(.{1,4})\s+to\s+[“"«](.+?)[”"»]\s*$""")
     private val replyQuoteRegex = Regex("""^↩\s*[«"“](.+?)[»"”]\s*\r?\n([\s\S]+)$""")
+    private val invisibleBidiRegex = Regex("""[\u200B\u200E\u200F\u202A-\u202E\u2066-\u2069]""")
 
     data class ParsedReaction(val emoji: String, val snippet: String)
     data class ParsedReply(val quotedPreview: String, val body: String)
 
     private fun compactSnippet(raw: String, maxChars: Int): String {
         val singleLine = raw
+            .replace(invisibleBidiRegex, "")
             .replace(Regex("""[\r\n]+"""), " ")
+            .replace('\u00A0', ' ')
             .replace(Regex("""\s+"""), " ")
             .trim()
         return if (singleLine.length > maxChars) {
@@ -66,6 +74,14 @@ object SmsSmartFormat {
             }
         }
 
+        persianGoogleReactionRegex.matchEntire(trimmed)?.let { m ->
+            val candidate = m.groupValues[1].trim()
+            val snippet = m.groupValues[2].trim()
+            if (isLikelyReactionEmoji(candidate) && snippet.isNotEmpty()) {
+                return ParsedReaction(normalizeEmoji(candidate), snippet)
+            }
+        }
+
         englishNamedReactionRegex.matchEntire(trimmed)?.let { m ->
             val verb = m.groupValues[1].lowercase()
             val snippet = m.groupValues[2].trim()
@@ -79,6 +95,14 @@ object SmsSmartFormat {
                 else -> return null
             }
             if (snippet.isNotEmpty()) return ParsedReaction(emoji, snippet)
+        }
+
+        googleMessagesReactionRegex.matchEntire(trimmed)?.let { m ->
+            val candidate = m.groupValues[1].trim()
+            val snippet = m.groupValues[2].trim()
+            if (isLikelyReactionEmoji(candidate) && snippet.isNotEmpty()) {
+                return ParsedReaction(normalizeEmoji(candidate), snippet)
+            }
         }
 
         englishEmojiReactionRegex.matchEntire(trimmed)?.let { m ->

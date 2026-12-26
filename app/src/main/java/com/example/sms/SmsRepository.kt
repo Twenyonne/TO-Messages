@@ -157,6 +157,7 @@ class SmsRepository(
                     val type = cursor.getInt(typeIdx)
 
                     val existing = map[threadId]
+                    val isReactionMsg = SmsSmartFormat.parseReaction(body) != null
                     if (existing == null) {
                         val key = normalizePhoneKey(address)
                         val contact = if (key.length >= 6) bulkContacts[key] else null
@@ -171,9 +172,16 @@ class SmsRepository(
                             lastMessageOutgoing = type != Telephony.Sms.MESSAGE_TYPE_INBOX,
                             colorIndex = abs((address.ifBlank { threadId.toString() }).hashCode()) % AvatarPalette.size,
                             isKnownContact = contact != null,
+                            hasRealSnippet = !isReactionMsg,
                         )
-                    } else if (!isRead && type == Telephony.Sms.MESSAGE_TYPE_INBOX) {
-                        existing.unreadCount += 1
+                    } else {
+                        if (!existing.hasRealSnippet && !isReactionMsg) {
+                            existing.snippet = body
+                            existing.hasRealSnippet = true
+                        }
+                        if (!isRead && type == Telephony.Sms.MESSAGE_TYPE_INBOX) {
+                            existing.unreadCount += 1
+                        }
                     }
                 }
             }
@@ -766,12 +774,13 @@ class SmsRepository(
         val address: String,
         val displayName: String,
         val photoUri: String?,
-        val snippet: String,
+        var snippet: String,
         val timestamp: Long,
         var unreadCount: Int,
         val lastMessageOutgoing: Boolean,
         val colorIndex: Int,
         val isKnownContact: Boolean,
+        var hasRealSnippet: Boolean = true,
     ) {
         fun build() = RawConversation(
             threadId = threadId,

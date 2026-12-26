@@ -101,9 +101,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.ParagraphStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -1224,8 +1228,9 @@ private fun MessageBubbleRow(
     }
 
     val slideDp = ((if (layoutDirection == LayoutDirection.Rtl) 48f else -48f) * revealFraction).dp
-    val tailPadStart = if (!message.isOutgoing && showTail) 16.dp else 13.dp
-    val tailPadEnd = if (message.isOutgoing && showTail) 16.dp else 13.dp
+    // Match constant tailWidthDp reservation in IosBubbleShape so consecutive bubble text never shifts sideways
+    val tailPadStart = if (!message.isOutgoing) 18.dp else 13.dp
+    val tailPadEnd = if (message.isOutgoing) 18.dp else 13.dp
 
     Column(
         modifier = Modifier
@@ -1235,9 +1240,10 @@ private fun MessageBubbleRow(
     ) {
         // Inline Reply Quote Preview above bubble
         if (!message.replyToPreview.isNullOrBlank()) {
+            val quoteHasRtl = remember(message.replyToPreview) { containsRtlScript(message.replyToPreview) }
             Row(
                 modifier = Modifier
-                    .padding(horizontal = 10.dp, vertical = 2.dp)
+                    .padding(horizontal = 12.dp, vertical = 2.dp)
                     .widthIn(max = 220.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1250,8 +1256,12 @@ private fun MessageBubbleRow(
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = message.replyToPreview,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                    text = cleanLineForDisplay(message.replyToPreview),
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 12.sp,
+                        textDirection = if (quoteHasRtl) TextDirection.Rtl else TextDirection.Ltr,
+                        textAlign = if (quoteHasRtl) TextAlign.Right else TextAlign.Left,
+                    ),
                     color = colors.secondaryLabel,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1303,6 +1313,18 @@ private fun MessageBubbleRow(
                     modifier = Modifier.widthIn(max = 274.dp),
                 ) {
                     val contentAlpha = if (message.sendEffect == SendEffect.GENTLE) 0.92f else 1f
+                    val cleanedLines = remember(message.body) {
+                        message.body.split('\n').map(::cleanLineForDisplay)
+                    }
+                    val cleanedSingle = remember(cleanedLines) {
+                        cleanedLines.joinToString("\n").trim()
+                    }
+                    val hasAnyRtl = remember(cleanedSingle) { containsRtlScript(cleanedSingle) }
+                    val isEmojiOnly = remember(cleanedSingle) {
+                        cleanedSingle.length <= 3 && cleanedSingle.any { it.code > 0x2000 }
+                    }
+                    val textColor = (if (message.isOutgoing) Color.White else colors.incomingText).copy(alpha = contentAlpha)
+
                     Box(
                         modifier = Modifier
                             .clip(bubbleShape)
@@ -1319,66 +1341,55 @@ private fun MessageBubbleRow(
                             )
                             .widthIn(min = 38.dp)
                             .padding(start = tailPadStart, end = tailPadEnd, top = 8.dp, bottom = 8.dp),
-                        contentAlignment = if (message.body.length <= 3) {
+                        contentAlignment = if (cleanedSingle.length <= 3) {
                             Alignment.Center
-                        } else if (containsRtlScript(message.body)) {
+                        } else if (hasAnyRtl) {
                             AbsoluteAlignment.TopRight
                         } else {
                             AbsoluteAlignment.TopLeft
                         },
                     ) {
-                        val isEmojiOnly = remember(message.body) {
-                            message.body.length <= 3 && message.body.any { it.code > 0x2000 }
-                        }
-                        val lines = remember(message.body) { message.body.split('\n') }
-                        val hasAnyRtl = remember(message.body) { containsRtlScript(message.body) }
-                        val textColor = (if (message.isOutgoing) Color.White else colors.incomingText).copy(alpha = contentAlpha)
-
                         if (isEmojiOnly) {
                             Text(
-                                text = message.body,
+                                text = cleanedSingle,
                                 style = MaterialTheme.typography.bodyLarge.copy(fontSize = 34.sp, lineHeight = 38.sp),
                                 color = textColor,
                             )
-                        } else if (lines.size == 1) {
+                        } else {
+                            // Single Text with per-line ParagraphStyle ensures every line shares one exact layout edge
+                            // while isolating URLs, USSD codes (*9*4#), dates and times so they never flip in Persian text.
+                            val annotated = remember(cleanedLines, hasAnyRtl) {
+                                buildAnnotatedString {
+                                    cleanedLines.forEachIndexed { idx, rawLine ->
+                                        val lineIsRtl = if (rawLine.isBlank()) hasAnyRtl else containsRtlScript(rawLine)
+                                        val displayLine = if (lineIsRtl) {
+                                            isolateLtrTokensInRtlLine(rawLine)
+                                        } else {
+                                            rawLine
+                                        }
+                                        withStyle(
+                                            ParagraphStyle(
+                                                textAlign = if (hasAnyRtl) TextAlign.Right else TextAlign.Left,
+                                                textDirection = if (lineIsRtl) TextDirection.Rtl else TextDirection.Ltr,
+                                                lineHeight = 22.sp,
+                                            )
+                                        ) {
+                                            append(displayLine.ifEmpty { " " })
+                                        }
+                                        if (idx < cleanedLines.lastIndex) {
+                                            append('\n')
+                                        }
+                                    }
+                                }
+                            }
                             Text(
-                                text = message.body,
+                                text = annotated,
                                 style = MaterialTheme.typography.bodyLarge.copy(
                                     fontSize = 16.sp,
                                     lineHeight = 22.sp,
-                                    textDirection = if (hasAnyRtl) {
-                                        androidx.compose.ui.text.style.TextDirection.Rtl
-                                    } else {
-                                        androidx.compose.ui.text.style.TextDirection.Ltr
-                                    },
-                                    textAlign = if (hasAnyRtl) TextAlign.Right else TextAlign.Left,
                                 ),
                                 color = textColor,
                             )
-                        } else {
-                            // Align multiline Persian/Arabic and mixed URL/code/time lines along one crisp vertical edge
-                            // while keeping LTR TextDirection on non-RTL lines so URLs, USSD codes, colons and times never reverse.
-                            Column(
-                                horizontalAlignment = if (hasAnyRtl) AbsoluteAlignment.Right else AbsoluteAlignment.Left,
-                            ) {
-                                lines.forEach { line ->
-                                    val lineIsRtl = if (line.isBlank()) hasAnyRtl else containsRtlScript(line)
-                                    Text(
-                                        text = line.ifEmpty { " " },
-                                        style = MaterialTheme.typography.bodyLarge.copy(
-                                            fontSize = 16.sp,
-                                            lineHeight = 22.sp,
-                                            textDirection = if (lineIsRtl) {
-                                                androidx.compose.ui.text.style.TextDirection.Rtl
-                                            } else {
-                                                androidx.compose.ui.text.style.TextDirection.Ltr
-                                            },
-                                            textAlign = if (hasAnyRtl) TextAlign.Right else TextAlign.Left,
-                                        ),
-                                        color = textColor,
-                                    )
-                                }
-                            }
                         }
                     }
 
@@ -1524,4 +1535,18 @@ private fun containsRtlScript(text: String): Boolean =
             ch in '\uFB50'..'\uFDFF' ||
             ch in '\uFE70'..'\uFEFF'
     }
+
+private val INVISIBLE_BIDI_REGEX = Regex("""[\u200B\u200E\u200F\u202A-\u202E\u2066-\u2069]""")
+private val INLINE_LTR_TOKEN_REGEX = Regex("""(https?://\S+|geo:\S+|\*[0-9*]+#|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}:\d{2}(?::\d{2})?\b)""")
+
+private fun cleanLineForDisplay(raw: String): String = raw
+    .replace("\r", "")
+    .replace('\t', ' ')
+    .replace('\u00A0', ' ')
+    .replace(INVISIBLE_BIDI_REGEX, "")
+    .trim()
+
+private fun isolateLtrTokensInRtlLine(line: String): String =
+    INLINE_LTR_TOKEN_REGEX.replace(line) { match -> "\u2066${match.value}\u2069" }
+
 
