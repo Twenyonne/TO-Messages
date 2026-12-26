@@ -97,10 +97,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -255,13 +261,37 @@ fun ChatScreen(
         }
     }
 
+    val activeWallpaper = remember(chatBackgroundKey) { ChatWallpaper.fromKey(chatBackgroundKey) }
+    val hazeState = rememberHazeState()
+    val glassBarStyle = remember(colors.isDark) {
+        if (colors.isDark) {
+            HazeStyle(
+                backgroundColor = Color(0xFF141416),
+                tint = HazeTint(Color(0xFF141416).copy(alpha = 0.66f)),
+                blurRadius = 22.dp,
+                noiseFactor = 0.04f,
+                fallbackTint = HazeTint(Color(0xFF141416).copy(alpha = 0.88f)),
+            )
+        } else {
+            HazeStyle(
+                backgroundColor = Color.White,
+                tint = HazeTint(Color.White.copy(alpha = 0.68f)),
+                blurRadius = 22.dp,
+                noiseFactor = 0.04f,
+                fallbackTint = HazeTint(Color.White.copy(alpha = 0.88f)),
+            )
+        }
+    }
+    var topBarHeightDp by remember { mutableStateOf(96.dp) }
+    var bottomBarHeightDp by remember { mutableStateOf(64.dp) }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.background)
             .offset { IntOffset(slamShake.value.roundToInt(), 0) },
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 680.dp)
@@ -269,99 +299,14 @@ fun ChatScreen(
                 .let { if (selectedMessageForTapback != null) it.blur(12.dp) else it }
                 .imePadding(),
         ) {
-            // Frosted iOS Chat Header
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(colors.barBackground)
-                    .windowInsetsPadding(WindowInsets.statusBars),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(64.dp)
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(
-                        onClick = {
-                            onSaveDraft(draft)
-                            onBack()
-                        },
-                        modifier = Modifier.testTag("chat_back_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBackIos,
-                            contentDescription = "Back",
-                            tint = colors.accentBlue,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-
-                    // Centered Avatar + Name -> opens ContactInfo
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onOpenContactInfo() }
-                            .padding(vertical = 4.dp)
-                            .testTag("chat_header_info_button"),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        IosAvatar(
-                            name = displayName,
-                            photoUri = photoUri,
-                            colorIndex = colorIndex,
-                            size = 34.dp,
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = displayName,
-                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
-                                color = colors.label,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = colors.secondaryLabel,
-                                modifier = Modifier.size(13.dp),
-                            )
-                        }
-                    }
-
-                    IconButton(
-                        onClick = {
-                            val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$address"))
-                            try {
-                                context.startActivity(dialIntent)
-                            } catch (_: Exception) {
-                            }
-                        },
-                        modifier = Modifier.testTag("chat_call_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Call,
-                            contentDescription = strings.call,
-                            tint = colors.accentBlue,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                }
-                HorizontalDivider(thickness = 0.5.dp, color = colors.separator.copy(alpha = 0.7f))
-            }
-
-            // Messages list: dragging toward start reveals timestamps; dragging back direction smoothly swipes Chat closed (Telegram-style!)
-            val activeWallpaper = remember(chatBackgroundKey) { ChatWallpaper.fromKey(chatBackgroundKey) }
+            // Full-bleed wallpaper & scrolling messages source layer passing beneath glass header & composer
             val currentOnSwipeBackDrag by androidx.compose.runtime.rememberUpdatedState(onSwipeBackDrag)
             val currentOnSwipeBackEnd by androidx.compose.runtime.rememberUpdatedState(onSwipeBackEnd)
             val currentOnSwipeBackCancel by androidx.compose.runtime.rememberUpdatedState(onSwipeBackCancel)
             Box(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
+                    .fillMaxSize()
+                    .hazeSource(state = hazeState)
                     .pointerInput(layoutDirection) {
                         var activeMode = 0 // 0 = undecided, 1 = timestamp reveal, 2 = swipe back
                         detectHorizontalDragGestures(
@@ -443,7 +388,12 @@ fun ChatScreen(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                        contentPadding = PaddingValues(
+                            start = 12.dp,
+                            end = 12.dp,
+                            top = topBarHeightDp + 10.dp,
+                            bottom = bottomBarHeightDp + 10.dp,
+                        ),
                     ) {
                         itemsIndexed(
                             items = messages,
@@ -527,237 +477,378 @@ fun ChatScreen(
                 }
             }
 
-            // Inline Reply Preview Bar
-            AnimatedVisibility(visible = replyingTo != null) {
-                replyingTo?.let { target ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(colors.barBackground)
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+            // Floating frosted-glass iOS Chat Header
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .onSizeChanged { size ->
+                        topBarHeightDp = with(density) { size.height.toDp() }
+                    }
+                    .hazeEffect(state = hazeState, style = glassBarStyle)
+                    .windowInsetsPadding(WindowInsets.statusBars),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(64.dp)
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = {
+                            onSaveDraft(draft)
+                            onBack()
+                        },
+                        modifier = Modifier.testTag("chat_back_button"),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .width(3.dp)
-                                .height(32.dp)
-                                .clip(CircleShape)
-                                .background(sendAccent),
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBackIos,
+                            contentDescription = "Back",
+                            tint = colors.accentBlue,
+                            modifier = Modifier.size(22.dp),
                         )
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
+                    }
+
+                    // Centered Avatar + Name -> opens ContactInfo
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onOpenContactInfo() }
+                            .padding(vertical = 4.dp)
+                            .testTag("chat_header_info_button"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        IosAvatar(
+                            name = displayName,
+                            photoUri = photoUri,
+                            colorIndex = colorIndex,
+                            size = 34.dp,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = "${strings.replyingTo} ${if (target.isOutgoing) strings.sent else displayName}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = sendAccent,
-                            )
-                            Text(
-                                text = target.body,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.secondaryLabel,
+                                text = displayName,
+                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                                color = colors.label,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                        }
-                        IconButton(onClick = { replyingTo = null }) {
-                            Icon(Icons.Rounded.Close, contentDescription = strings.cancel, tint = colors.secondaryLabel, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-            }
-
-            // Warn cleanly if this sender is an alphanumeric service ID (cannot receive replies)
-            if (isSenderIdOnly) {
-                Surface(
-                    color = colors.groupedBackground.takeIf { !colors.isDark } ?: colors.cardBackground,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                ) {
-                    Text(
-                        text = if (LocalLayoutDirection.current == LayoutDirection.Rtl) {
-                            "این سرشماره یک‌طرفه است ($address) و اپراتور اجازه ارسال پاسخ به آن را نمی‌دهد."
-                        } else {
-                            "Replies cannot be sent to service sender ID \"$address\"."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.secondaryLabel,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    )
-                }
-            }
-
-            // Dual-SIM Selector Pill (shown only on multi-SIM phones)
-            if (activeSims.size >= 2) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(colors.background)
-                        .padding(horizontal = 14.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    activeSims.forEach { sim ->
-                        val isSelected = selectedSubId == sim.subscriptionId
-                        val cleanSimLabel = remember(sim) {
-                            val disp = sim.displayName.trim()
-                            val carr = sim.carrierName.trim()
-                            when {
-                                disp.isNotBlank() && carr.isNotBlank() && disp.contains(carr, ignoreCase = true) -> carr
-                                disp.isNotBlank() && carr.isNotBlank() && carr.contains(disp, ignoreCase = true) -> carr
-                                carr.isNotBlank() -> carr
-                                disp.isNotBlank() -> disp
-                                else -> "${strings.simPrefix} ${sim.slotIndex + 1}"
-                            }
-                        }
-                        Row(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (isSelected) sendAccent.copy(alpha = 0.14f) else colors.searchFieldBg)
-                                .clickable {
-                                    selectedSubId = sim.subscriptionId
-                                    onSelectSim(sim.subscriptionId)
-                                }
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
                             Icon(
-                                imageVector = Icons.Rounded.SimCard,
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                 contentDescription = null,
-                                tint = if (isSelected) sendAccent else colors.secondaryLabel,
+                                tint = colors.secondaryLabel,
                                 modifier = Modifier.size(13.dp),
                             )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = cleanSimLabel,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (isSelected) sendAccent else colors.secondaryLabel,
-                                maxLines = 1,
-                            )
                         }
                     }
-                }
-            }
 
-            // Slim authentic iOS Composer Bar (~38dp single-line pill)
-            val isSingleLineDraft = draft.length < 28 && !draft.contains('\n')
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(colors.background)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                verticalAlignment = if (isSingleLineDraft) Alignment.CenterVertically else Alignment.Bottom,
-            ) {
-                // Circular '+' Attachment / Quick Reply button
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(colors.searchFieldBg)
-                        .clickable { showPlusSheet = true }
-                        .testTag("composer_plus_button"),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = strings.quickReplies,
-                        tint = colors.secondaryLabel,
-                        modifier = Modifier.size(21.dp),
-                    )
-                }
-
-                Spacer(Modifier.width(8.dp))
-
-                // Sleek rounded pill text input with embedded Send arrow
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 38.dp)
-                        .clip(RoundedCornerShape(19.dp))
-                        .border(1.dp, colors.composerBorder, RoundedCornerShape(19.dp))
-                        .background(colors.cardBackground.takeIf { colors.isDark } ?: Color.White)
-                        .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = if (isSingleLineDraft) Alignment.CenterVertically else Alignment.Bottom,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(vertical = if (isSingleLineDraft) 2.dp else 4.dp),
-                        contentAlignment = Alignment.CenterStart,
+                    IconButton(
+                        onClick = {
+                            val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$address"))
+                            try {
+                                context.startActivity(dialIntent)
+                            } catch (_: Exception) {
+                            }
+                        },
+                        modifier = Modifier.testTag("chat_call_button"),
                     ) {
-                        if (draft.isEmpty()) {
-                            Text(
-                                text = strings.textMessageHint,
-                                style = MaterialTheme.typography.bodyLarge.copy(
-                                    fontSize = 16.sp,
-                                    lineHeight = 20.sp,
-                                ),
-                                color = colors.secondaryLabel,
-                                maxLines = 1,
-                            )
-                        }
-                        BasicTextField(
-                            value = draft,
-                            onValueChange = {
-                                draft = it
-                                onSaveDraft(it)
-                            },
-                            maxLines = 5,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                fontSize = 16.sp,
-                                lineHeight = 20.sp,
-                                color = colors.label,
-                            ),
-                            cursorBrush = SolidColor(sendAccent),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("message_input"),
+                        Icon(
+                            imageVector = Icons.Rounded.Call,
+                            contentDescription = strings.call,
+                            tint = colors.accentBlue,
+                            modifier = Modifier.size(22.dp),
                         )
                     }
+                }
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = if (colors.isDark) Color.White.copy(alpha = 0.14f) else colors.separator.copy(alpha = 0.45f),
+                )
+            }
 
-                    Spacer(Modifier.width(6.dp))
+            // Floating frosted-glass Bottom Sheet (reply bar + sender warning + SIM pills + slim composer)
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .onSizeChanged { size ->
+                        bottomBarHeightDp = with(density) { size.height.toDp() }
+                    }
+                    .hazeEffect(state = hazeState, style = glassBarStyle),
+            ) {
+                // Luminous subtle top glass highlight line
+                HorizontalDivider(
+                    thickness = 0.6.dp,
+                    color = if (colors.isDark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.72f),
+                )
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = if (colors.isDark) Color.Black.copy(alpha = 0.25f) else colors.separator.copy(alpha = 0.28f),
+                )
 
-                    // Animated Blue/Green circular Up-Arrow Send button (long-press for effects!)
-                    val hasText = draft.isNotBlank()
-                    val btnScale = remember { Animatable(1f) }
-                    LaunchedEffect(hasText) {
-                        if (hasText) {
-                            btnScale.animateTo(1.12f, tween(90))
-                            btnScale.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy))
+                // Inline Reply Preview Bar
+                AnimatedVisibility(visible = replyingTo != null) {
+                    replyingTo?.let { target ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height(32.dp)
+                                    .clip(CircleShape)
+                                    .background(sendAccent),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${strings.replyingTo} ${if (target.isOutgoing) strings.sent else displayName}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = sendAccent,
+                                )
+                                Text(
+                                    text = target.body,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.secondaryLabel,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            IconButton(onClick = { replyingTo = null }) {
+                                Icon(Icons.Rounded.Close, contentDescription = strings.cancel, tint = colors.secondaryLabel, modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
+                }
 
+                // Warn cleanly if this sender is an alphanumeric service ID (cannot receive replies)
+                if (isSenderIdOnly) {
+                    Surface(
+                        color = if (colors.isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = if (LocalLayoutDirection.current == LayoutDirection.Rtl) {
+                                "این سرشماره یک‌طرفه است ($address) و اپراتور اجازه ارسال پاسخ به آن را نمی‌دهد."
+                            } else {
+                                "Replies cannot be sent to service sender ID \"$address\"."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.secondaryLabel,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        )
+                    }
+                }
+
+                // Dual-SIM Selector Pill (shown only on multi-SIM phones)
+                if (activeSims.size >= 2) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        activeSims.forEach { sim ->
+                            val isSelected = selectedSubId == sim.subscriptionId
+                            val cleanSimLabel = remember(sim) {
+                                val disp = sim.displayName.trim()
+                                val carr = sim.carrierName.trim()
+                                when {
+                                    disp.isNotBlank() && carr.isNotBlank() && disp.contains(carr, ignoreCase = true) -> carr
+                                    disp.isNotBlank() && carr.isNotBlank() && carr.contains(disp, ignoreCase = true) -> carr
+                                    carr.isNotBlank() -> carr
+                                    disp.isNotBlank() -> disp
+                                    else -> "${strings.simPrefix} ${sim.slotIndex + 1}"
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            isSelected -> sendAccent.copy(alpha = if (colors.isDark) 0.22f else 0.14f)
+                                            colors.isDark -> Color.White.copy(alpha = 0.10f)
+                                            else -> Color.White.copy(alpha = 0.62f)
+                                        }
+                                    )
+                                    .border(
+                                        width = 0.75.dp,
+                                        color = when {
+                                            isSelected -> sendAccent.copy(alpha = 0.35f)
+                                            colors.isDark -> Color.White.copy(alpha = 0.14f)
+                                            else -> colors.separator.copy(alpha = 0.35f)
+                                        },
+                                        shape = CircleShape,
+                                    )
+                                    .clickable {
+                                        selectedSubId = sim.subscriptionId
+                                        onSelectSim(sim.subscriptionId)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SimCard,
+                                    contentDescription = null,
+                                    tint = if (isSelected) sendAccent else colors.secondaryLabel,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = cleanSimLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (isSelected) sendAccent else colors.secondaryLabel,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Slim authentic frosted-glass iOS Composer Bar (~38dp single-line pill)
+                val isSingleLineDraft = draft.length < 28 && !draft.contains('\n')
+                val pillFill = if (colors.isDark) Color(0xFF28282C).copy(alpha = 0.85f) else Color.White.copy(alpha = 0.86f)
+                val pillBorderBrush = remember(colors.isDark, colors.separator) {
+                    if (colors.isDark) {
+                        Brush.verticalGradient(
+                            listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.08f))
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            listOf(Color.White.copy(alpha = 0.92f), colors.separator.copy(alpha = 0.55f))
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = if (isSingleLineDraft) Alignment.CenterVertically else Alignment.Bottom,
+                ) {
+                    // Circular frosted '+' Attachment / Quick Reply button
                     Box(
                         modifier = Modifier
-                            .scale(btnScale.value)
-                            .size(29.dp)
+                            .size(34.dp)
                             .clip(CircleShape)
-                            .background(if (hasText) sendAccent else sendAccent.copy(alpha = 0.25f))
-                            .combinedClickable(
-                                enabled = hasText,
-                                onClick = {
-                                    val textToSend = draft.trim()
-                                    if (textToSend.isNotEmpty()) {
-                                        onSendMessage(textToSend, selectedSubId, replyingTo, SendEffect.NORMAL)
-                                        draft = ""
-                                        replyingTo = null
-                                    }
-                                },
-                                onLongClick = {
-                                    if (hasText) showEffectSheet = true
-                                },
+                            .background(if (colors.isDark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.72f))
+                            .border(
+                                width = 0.75.dp,
+                                color = if (colors.isDark) Color.White.copy(alpha = 0.18f) else colors.separator.copy(alpha = 0.45f),
+                                shape = CircleShape,
                             )
-                            .testTag("send_button"),
+                            .clickable { showPlusSheet = true }
+                            .testTag("composer_plus_button"),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.ArrowUpward,
-                            contentDescription = strings.send,
-                            tint = Color.White,
-                            modifier = Modifier.size(17.dp),
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = strings.quickReplies,
+                            tint = colors.secondaryLabel,
+                            modifier = Modifier.size(21.dp),
                         )
+                    }
+
+                    Spacer(Modifier.width(8.dp))
+
+                    // Slightly more opaque frosted pill text input with thin luminous glass border
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 38.dp)
+                            .clip(RoundedCornerShape(19.dp))
+                            .border(1.dp, pillBorderBrush, RoundedCornerShape(19.dp))
+                            .background(pillFill)
+                            .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = if (isSingleLineDraft) Alignment.CenterVertically else Alignment.Bottom,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(vertical = if (isSingleLineDraft) 2.dp else 4.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (draft.isEmpty()) {
+                                Text(
+                                    text = strings.textMessageHint,
+                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                        fontSize = 16.sp,
+                                        lineHeight = 20.sp,
+                                    ),
+                                    color = colors.secondaryLabel,
+                                    maxLines = 1,
+                                )
+                            }
+                            BasicTextField(
+                                value = draft,
+                                onValueChange = {
+                                    draft = it
+                                    onSaveDraft(it)
+                                },
+                                maxLines = 5,
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                    fontSize = 16.sp,
+                                    lineHeight = 20.sp,
+                                    color = colors.label,
+                                ),
+                                cursorBrush = SolidColor(sendAccent),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("message_input"),
+                            )
+                        }
+
+                        Spacer(Modifier.width(6.dp))
+
+                        // Animated Blue/Green circular Up-Arrow Send button (long-press for effects!)
+                        val hasText = draft.isNotBlank()
+                        val btnScale = remember { Animatable(1f) }
+                        LaunchedEffect(hasText) {
+                            if (hasText) {
+                                btnScale.animateTo(1.12f, tween(90))
+                                btnScale.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy))
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .scale(btnScale.value)
+                                .size(29.dp)
+                                .clip(CircleShape)
+                                .background(if (hasText) sendAccent else sendAccent.copy(alpha = 0.25f))
+                                .combinedClickable(
+                                    enabled = hasText,
+                                    onClick = {
+                                        val textToSend = draft.trim()
+                                        if (textToSend.isNotEmpty()) {
+                                            onSendMessage(textToSend, selectedSubId, replyingTo, SendEffect.NORMAL)
+                                            draft = ""
+                                            replyingTo = null
+                                        }
+                                    },
+                                    onLongClick = {
+                                        if (hasText) showEffectSheet = true
+                                    },
+                                )
+                                .testTag("send_button"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ArrowUpward,
+                                contentDescription = strings.send,
+                                tint = Color.White,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
                     }
                 }
             }

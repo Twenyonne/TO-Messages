@@ -19,3 +19,19 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Keep Room entities, DAOs, and generated database classes
+-keep class com.example.data.local.** { *; }
+-keep class * extends androidx.room.RoomDatabase { *; }
+-keepclassmembers class * {
+    @androidx.room.Entity <fields>;
+}
+
+# Keep BroadcastReceivers and Services referenced by AndroidManifest
+-keep public class com.example.sms.** { *; }
+
+# Keep Coil/optional warnings quiet during R8 optimization
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn javax.annotation.**
+
