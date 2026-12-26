@@ -29,6 +29,8 @@ data class AppPreferences(
     val customSendSoundUri: String? = null,
     val customReceiveSoundUri: String? = null,
     val deliveryReportsEnabled: Boolean = false,
+    val sendReactionsAsSms: Boolean = true,
+    val includeReplyQuoteSms: Boolean = true,
 )
 
 class PreferencesManager(context: Context) {
@@ -53,6 +55,8 @@ class PreferencesManager(context: Context) {
             customSendSoundUri = prefs.getString(KEY_CUSTOM_SEND_URI, null)?.takeIf { it.isNotBlank() },
             customReceiveSoundUri = prefs.getString(KEY_CUSTOM_RECEIVE_URI, null)?.takeIf { it.isNotBlank() },
             deliveryReportsEnabled = prefs.getBoolean(KEY_DELIVERY_REPORTS, false),
+            sendReactionsAsSms = prefs.getBoolean(KEY_SEND_REACTIONS_SMS, true),
+            includeReplyQuoteSms = prefs.getBoolean(KEY_INCLUDE_REPLY_QUOTE_SMS, true),
         )
     }
 
@@ -74,6 +78,8 @@ class PreferencesManager(context: Context) {
         if (uri.isNullOrBlank()) remove(KEY_CUSTOM_RECEIVE_URI) else putString(KEY_CUSTOM_RECEIVE_URI, uri)
     }
     fun setDeliveryReportsEnabled(enabled: Boolean) = update { putBoolean(KEY_DELIVERY_REPORTS, enabled) }
+    fun setSendReactionsAsSms(enabled: Boolean) = update { putBoolean(KEY_SEND_REACTIONS_SMS, enabled) }
+    fun setIncludeReplyQuoteSms(enabled: Boolean) = update { putBoolean(KEY_INCLUDE_REPLY_QUOTE_SMS, enabled) }
     fun resetCustomSounds() = update {
         remove(KEY_CUSTOM_SEND_URI)
         remove(KEY_CUSTOM_RECEIVE_URI)
@@ -90,5 +96,7 @@ class PreferencesManager(context: Context) {
         private const val KEY_CUSTOM_SEND_URI = "custom_send_uri"
         private const val KEY_CUSTOM_RECEIVE_URI = "custom_receive_uri"
         private const val KEY_DELIVERY_REPORTS = "delivery_reports_enabled"
+        private const val KEY_SEND_REACTIONS_SMS = "send_reactions_sms"
+        private const val KEY_INCLUDE_REPLY_QUOTE_SMS = "include_reply_quote_sms"
     }
 }

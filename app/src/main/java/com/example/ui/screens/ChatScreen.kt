@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -112,6 +113,8 @@ import com.example.sms.SendEffect
 import com.example.sms.SimCardInfo
 import com.example.sms.SmsMessageItem
 import com.example.sms.TapbackEmojis
+import com.example.ui.components.ChatWallpaper
+import com.example.ui.components.ChatWallpaperBackground
 import com.example.ui.components.IosAvatar
 import com.example.ui.components.IosBubbleShape
 import com.example.ui.components.IosInsetDivider
@@ -142,6 +145,7 @@ fun ChatScreen(
     activeSims: List<SimCardInfo>,
     defaultSmsSubId: Int,
     preferredSubId: Int,
+    chatBackgroundKey: String? = null,
     activeEffect: SendEffect?,
     onClearEffect: () -> Unit,
     onBack: () -> Unit,
@@ -149,7 +153,7 @@ fun ChatScreen(
     onSendMessage: (body: String, subId: Int, replyTo: SmsMessageItem?, effect: SendEffect) -> Unit,
     onSaveDraft: (String) -> Unit,
     onSelectSim: (Int) -> Unit,
-    onReactMessage: (SmsMessageItem, String) -> Unit,
+    onReactMessage: (SmsMessageItem, String, Int) -> Unit,
     onDeleteMessage: (SmsMessageItem) -> Unit,
 ) {
     val colors = LocalIosColors.current
@@ -167,6 +171,8 @@ fun ChatScreen(
     }
     var replyingTo by remember { mutableStateOf<SmsMessageItem?>(null) }
     var selectedMessageForTapback by remember { mutableStateOf<SmsMessageItem?>(null) }
+    var failedMessageForSheet by remember { mutableStateOf<SmsMessageItem?>(null) }
+    var showTechnicalErrorDetails by remember { mutableStateOf(false) }
     var showPlusSheet by remember { mutableStateOf(false) }
     var showEffectSheet by remember { mutableStateOf(false) }
     var selectedSubId by remember(preferredSubId, defaultSmsSubId, activeSims) {
@@ -200,10 +206,18 @@ fun ChatScreen(
     }
     val sendAccent = if (effectiveBubbleStyle == BubbleStyle.SMS_GREEN) colors.accentGreen else colors.accentBlue
 
-    // Scroll to bottom when messages change
-    LaunchedEffect(messages.size) {
+    // Open instantaneously at the latest message; only animate scroll when new messages arrive
+    var hasPositionedBottom by remember(threadId) { mutableStateOf(false) }
+    var lastObservedCount by remember(threadId) { mutableStateOf(0) }
+    LaunchedEffect(threadId, messages.size) {
         if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
+            if (!hasPositionedBottom) {
+                listState.scrollToItem(messages.lastIndex, scrollOffset = 10_000)
+                hasPositionedBottom = true
+            } else if (messages.size > lastObservedCount) {
+                listState.animateScrollToItem(messages.lastIndex, scrollOffset = 10_000)
+            }
+            lastObservedCount = messages.size
         }
     }
 
@@ -323,7 +337,8 @@ fun ChatScreen(
                 HorizontalDivider(thickness = 0.5.dp, color = colors.separator.copy(alpha = 0.7f))
             }
 
-            // Messages list with horizontal drag-to-reveal timestamps
+            // Messages list with custom wallpaper & horizontal drag-to-reveal timestamps
+            val activeWallpaper = remember(chatBackgroundKey) { ChatWallpaper.fromKey(chatBackgroundKey) }
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -348,6 +363,7 @@ fun ChatScreen(
                         )
                     },
             ) {
+                ChatWallpaperBackground(wallpaperKey = chatBackgroundKey)
                 if (!isLoaded && messages.isEmpty()) {
                     androidx.compose.material3.CircularProgressIndicator(
                         color = colors.secondaryLabel,
@@ -401,47 +417,67 @@ fun ChatScreen(
                                 showDateSeparator ||
                                 (msg.timestamp - prev.timestamp) > 5 * 60_000L
 
-                            if (showDateSeparator) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = if (index == 0) 2.dp else 14.dp, bottom = 10.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    if (index == 0) {
-                                        Text(
-                                            text = strings.textMessageHeader,
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = colors.secondaryLabel.copy(alpha = 0.85f),
-                                        )
-                                        Spacer(Modifier.height(1.dp))
+                            Column(modifier = Modifier.animateItem()) {
+                                if (showDateSeparator) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = if (index == 0) 2.dp else 14.dp, bottom = 10.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        val dateContent: @Composable () -> Unit = {
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                modifier = if (activeWallpaper.hasTint) {
+                                                    Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                                } else Modifier,
+                                            ) {
+                                                if (index == 0) {
+                                                    Text(
+                                                        text = strings.textMessageHeader,
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                        color = colors.secondaryLabel.copy(alpha = 0.9f),
+                                                    )
+                                                    Spacer(Modifier.height(1.dp))
+                                                }
+                                                Text(
+                                                    text = formatChatHeaderDate(msg.timestamp, strings),
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                                    color = colors.secondaryLabel,
+                                                    textAlign = TextAlign.Center,
+                                                )
+                                            }
+                                        }
+                                        if (activeWallpaper.hasTint) {
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = colors.cardBackground.copy(alpha = if (colors.isDark) 0.55f else 0.72f),
+                                            ) { dateContent() }
+                                        } else {
+                                            dateContent()
+                                        }
                                     }
-                                    Text(
-                                        text = formatChatHeaderDate(msg.timestamp, strings),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                        color = colors.secondaryLabel,
-                                        textAlign = TextAlign.Center,
-                                    )
+                                } else if (isFirstInGroup) {
+                                    Spacer(Modifier.height(8.dp))
+                                } else {
+                                    Spacer(Modifier.height(2.dp))
                                 }
-                            } else if (isFirstInGroup) {
-                                Spacer(Modifier.height(8.dp))
-                            } else {
-                                Spacer(Modifier.height(2.dp))
-                            }
 
-                            MessageBubbleRow(
-                                message = msg,
-                                showTail = isLastInGroup,
-                                outgoingBrush = outgoingBrush,
-                                revealFraction = (timestampRevealPx.value / maxRevealPx).coerceIn(0f, 1f),
-                                isLastOutgoing = msg.id == lastOutgoingId,
-                                activeSims = activeSims,
-                                onLongPress = { selectedMessageForTapback = msg },
-                                onReplySwipe = { replyingTo = msg },
-                                onRetry = {
-                                    onSendMessage(msg.body, selectedSubId, null, SendEffect.NORMAL)
-                                },
-                            )
+                                MessageBubbleRow(
+                                    message = msg,
+                                    showTail = isLastInGroup,
+                                    outgoingBrush = outgoingBrush,
+                                    revealFraction = (timestampRevealPx.value / maxRevealPx).coerceIn(0f, 1f),
+                                    isLastOutgoing = msg.id == lastOutgoingId,
+                                    activeSims = activeSims,
+                                    onLongPress = { selectedMessageForTapback = msg },
+                                    onReplySwipe = { replyingTo = msg },
+                                    onFailedTap = {
+                                        showTechnicalErrorDetails = false
+                                        failedMessageForSheet = msg
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -560,19 +596,19 @@ fun ChatScreen(
                 }
             }
 
-            // iOS Composer Bar
+            // Slim authentic iOS Composer Bar (~38dp single-line pill)
+            val isSingleLineDraft = draft.length < 28 && !draft.contains('\n')
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(colors.background)
                     .navigationBarsPadding()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.Bottom,
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = if (isSingleLineDraft) Alignment.CenterVertically else Alignment.Bottom,
             ) {
                 // Circular '+' Attachment / Quick Reply button
                 Box(
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
                         .size(34.dp)
                         .clip(CircleShape)
                         .background(colors.searchFieldBg)
@@ -584,33 +620,38 @@ fun ChatScreen(
                         imageVector = Icons.Rounded.Add,
                         contentDescription = strings.quickReplies,
                         tint = colors.secondaryLabel,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(21.dp),
                     )
                 }
 
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(8.dp))
 
-                // Rounded pill text input with embedded Send arrow
+                // Sleek rounded pill text input with embedded Send arrow
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(22.dp))
-                        .border(1.dp, colors.composerBorder, RoundedCornerShape(22.dp))
+                        .heightIn(min = 38.dp)
+                        .clip(RoundedCornerShape(19.dp))
+                        .border(1.dp, colors.composerBorder, RoundedCornerShape(19.dp))
                         .background(colors.cardBackground.takeIf { colors.isDark } ?: Color.White)
-                        .padding(start = 14.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
-                    verticalAlignment = Alignment.Bottom,
+                        .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = if (isSingleLineDraft) Alignment.CenterVertically else Alignment.Bottom,
                 ) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(vertical = 5.dp),
+                            .padding(vertical = if (isSingleLineDraft) 2.dp else 4.dp),
                         contentAlignment = Alignment.CenterStart,
                     ) {
                         if (draft.isEmpty()) {
                             Text(
                                 text = strings.textMessageHint,
-                                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontSize = 16.sp,
+                                    lineHeight = 20.sp,
+                                ),
                                 color = colors.secondaryLabel,
+                                maxLines = 1,
                             )
                         }
                         BasicTextField(
@@ -622,6 +663,7 @@ fun ChatScreen(
                             maxLines = 5,
                             textStyle = MaterialTheme.typography.bodyLarge.copy(
                                 fontSize = 16.sp,
+                                lineHeight = 20.sp,
                                 color = colors.label,
                             ),
                             cursorBrush = SolidColor(sendAccent),
@@ -645,9 +687,8 @@ fun ChatScreen(
 
                     Box(
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
                             .scale(btnScale.value)
-                            .size(30.dp)
+                            .size(29.dp)
                             .clip(CircleShape)
                             .background(if (hasText) sendAccent else sendAccent.copy(alpha = 0.25f))
                             .combinedClickable(
@@ -671,7 +712,7 @@ fun ChatScreen(
                             imageVector = Icons.Rounded.ArrowUpward,
                             contentDescription = strings.send,
                             tint = Color.White,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(17.dp),
                         )
                     }
                 }
@@ -724,7 +765,7 @@ fun ChatScreen(
                                             .clip(CircleShape)
                                             .background(if (isActive) colors.accentBlue else Color.Transparent)
                                             .clickable {
-                                                onReactMessage(target, emoji)
+                                                onReactMessage(target, emoji, selectedSubId)
                                                 selectedMessageForTapback = null
                                             }
                                             .testTag("tapback_$emoji"),
@@ -944,6 +985,182 @@ fun ChatScreen(
             }
         }
     }
+
+    // Minimal iOS-style Failed Message Action Sheet
+    val failedTarget = failedMessageForSheet
+    if (failedTarget != null) {
+        val rawResCode = if (failedTarget.errorCode == -1) -1 else (failedTarget.errorCode and 0xFF)
+        val rawModemErr = if (failedTarget.errorCode > 0) (failedTarget.errorCode ushr 8) and 0xFFFF else 0
+        val friendlyReason = when (rawResCode) {
+            android.telephony.SmsManager.RESULT_ERROR_RADIO_OFF,
+            android.telephony.SmsManager.RESULT_ERROR_NO_SERVICE -> strings.failedReasonNoService
+            android.telephony.SmsManager.RESULT_ERROR_LIMIT_EXCEEDED -> strings.failedReasonLimit
+            android.telephony.SmsManager.RESULT_ERROR_SHORT_CODE_NOT_ALLOWED,
+            android.telephony.SmsManager.RESULT_ERROR_SHORT_CODE_NEVER_ALLOWED -> strings.failedReasonShortCode
+            109 -> strings.failedReasonSmsc
+            101, 106, 107, 108, 110, 111 -> strings.failedReasonCarrier
+            else -> strings.failedReasonGeneric
+        }
+        val otherSim = activeSims.firstOrNull { it.subscriptionId != selectedSubId }
+
+        ModalBottomSheet(
+            onDismissRequest = { failedMessageForSheet = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = colors.cardBackground,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(colors.destructive.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ErrorOutline,
+                        contentDescription = null,
+                        tint = colors.destructive,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = strings.failed,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.label,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = friendlyReason,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.secondaryLabel,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                )
+
+                Spacer(Modifier.height(18.dp))
+
+                // Try Again
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = colors.accentBlue,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            val retryBody = failedTarget.body
+                            val retryReply = failedTarget.replyToPreview
+                            val retryId = failedTarget.replyToMessageId
+                            onDeleteMessage(failedTarget)
+                            failedMessageForSheet = null
+                            onSendMessage(
+                                retryBody,
+                                selectedSubId,
+                                if (!retryReply.isNullOrBlank()) failedTarget.copy(id = retryId ?: -1L, body = retryReply) else null,
+                                SendEffect.NORMAL,
+                            )
+                        }
+                        .testTag("failed_retry_button"),
+                ) {
+                    Text(
+                        text = strings.tryAgain,
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 13.dp),
+                    )
+                }
+
+                // Switch SIM option (dual-SIM phones only)
+                if (otherSim != null) {
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = colors.searchFieldBg,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                val retryBody = failedTarget.body
+                                selectedSubId = otherSim.subscriptionId
+                                onSelectSim(otherSim.subscriptionId)
+                                onDeleteMessage(failedTarget)
+                                failedMessageForSheet = null
+                                onSendMessage(retryBody, otherSim.subscriptionId, null, SendEffect.NORMAL)
+                            }
+                            .testTag("failed_switch_sim_button"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 13.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.SimCard, contentDescription = null, tint = colors.accentGreen, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "${strings.sendWithOtherSim} ${otherSim.displayName}",
+                                color = colors.label,
+                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                // Delete failed message
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = colors.destructive.copy(alpha = 0.1f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            onDeleteMessage(failedTarget)
+                            failedMessageForSheet = null
+                        }
+                        .testTag("failed_delete_button"),
+                ) {
+                    Text(
+                        text = strings.delete,
+                        color = colors.destructive,
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 13.dp),
+                    )
+                }
+
+                // Subtle optional technical details toggle
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = if (showTechnicalErrorDetails) {
+                        if (rawResCode == -1 || rawResCode == 255) {
+                            "${strings.technicalDetails}: Unknown / -1"
+                        } else if (rawModemErr > 0) {
+                            "${strings.technicalDetails}: R=$rawResCode / M=$rawModemErr"
+                        } else {
+                            "${strings.technicalDetails}: $rawResCode"
+                        }
+                    } else {
+                        strings.technicalDetails
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.tertiaryLabel,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { showTechnicalErrorDetails = !showTechnicalErrorDetails }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -957,7 +1174,7 @@ private fun MessageBubbleRow(
     activeSims: List<SimCardInfo>,
     onLongPress: () -> Unit,
     onReplySwipe: () -> Unit,
-    onRetry: () -> Unit,
+    onFailedTap: () -> Unit,
 ) {
     val colors = LocalIosColors.current
     val strings = LocalAppStrings.current
@@ -1018,27 +1235,49 @@ private fun MessageBubbleRow(
                 )
             }
 
-            Box(
-                modifier = Modifier
-                    .offset(x = slideDp)
-                    .widthIn(max = 278.dp),
+            Row(
+                modifier = Modifier.offset(x = slideDp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                val contentAlpha = if (message.sendEffect == SendEffect.GENTLE) 0.92f else 1f
-                Box(
-                    modifier = Modifier
-                        .clip(bubbleShape)
-                        .let {
-                            if (message.isOutgoing) it.background(outgoingBrush)
-                            else it.background(colors.incomingBubble)
-                        }
-                        .combinedClickable(
-                            onClick = {
-                                if (message.status == MessageDeliveryStatus.FAILED) onRetry()
-                            },
-                            onLongClick = onLongPress,
-                            onDoubleClick = onReplySwipe,
+                if (message.status == MessageDeliveryStatus.FAILED) {
+                    Box(
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(colors.destructive)
+                            .clickable(onClick = onFailedTap)
+                            .testTag("failed_exclamation_badge"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "!",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            lineHeight = 14.sp,
                         )
-                        .widthIn(min = 38.dp)
+                    }
+                }
+                Box(
+                    modifier = Modifier.widthIn(max = 274.dp),
+                ) {
+                    val contentAlpha = if (message.sendEffect == SendEffect.GENTLE) 0.92f else 1f
+                    Box(
+                        modifier = Modifier
+                            .clip(bubbleShape)
+                            .let {
+                                if (message.isOutgoing) it.background(outgoingBrush)
+                                else it.background(colors.incomingBubble)
+                            }
+                            .combinedClickable(
+                                onClick = {
+                                    if (message.status == MessageDeliveryStatus.FAILED) onFailedTap()
+                                },
+                                onLongClick = onLongPress,
+                                onDoubleClick = onReplySwipe,
+                            )
+                            .widthIn(min = 38.dp)
                         .padding(start = tailPadStart, end = tailPadEnd, top = 8.dp, bottom = 8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -1066,51 +1305,21 @@ private fun MessageBubbleRow(
                             ),
                     )
                 }
+                }
             }
         }
 
-        // Delivery status under latest outgoing message (or failed messages)
+        // Clean minimal iOS delivery status under latest outgoing or failed messages
         if (message.status == MessageDeliveryStatus.FAILED) {
-            val resCode = message.errorCode and 0xFF
-            val modemErr = (message.errorCode ushr 8) and 0xFFFF
-            val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-            val reasonText = when (resCode) {
-                android.telephony.SmsManager.RESULT_ERROR_RADIO_OFF -> if (isRtl) "آنتن خاموش" else "Radio off"
-                android.telephony.SmsManager.RESULT_ERROR_NO_SERVICE -> if (isRtl) "بدون سرویس" else "No service"
-                android.telephony.SmsManager.RESULT_ERROR_NULL_PDU -> if (isRtl) "خطای PDU" else "Null PDU"
-                android.telephony.SmsManager.RESULT_ERROR_LIMIT_EXCEEDED -> if (isRtl) "محدودیت ارسال" else "Limit exceeded"
-                android.telephony.SmsManager.RESULT_ERROR_SHORT_CODE_NOT_ALLOWED,
-                android.telephony.SmsManager.RESULT_ERROR_SHORT_CODE_NEVER_ALLOWED -> if (isRtl) "سرشماره مسدود" else "Short code blocked"
-                101 -> if (isRtl) "خطای شبکه (101)" else "Network error (101)"
-                106 -> if (isRtl) "خطای سیستم (106)" else "System error (106)"
-                107 -> if (isRtl) "خطای مودم (107)" else "Modem error (107)"
-                108 -> if (isRtl) "رد شده توسط اپراتور (108)" else "Carrier rejected (108)"
-                109 -> if (isRtl) "خطای مرکز پیامک (109)" else "Invalid SMSC (109)"
-                110 -> if (isRtl) "مجاز نیست (110)" else "Not allowed (110)"
-                111 -> if (isRtl) "خطای مودم/اپراتور (111)" else "Modem/carrier error (111)"
-                android.telephony.SmsManager.RESULT_ERROR_GENERIC_FAILURE ->
-                    if (modemErr > 0) "Error $modemErr" else if (isRtl) "خطای عمومی" else "Generic failure"
-                else -> if (resCode > 0) "Code $resCode" else ""
-            }
-            val failedLabel = if (reasonText.isNotEmpty()) {
-                "${strings.failed} ($reasonText) · ${strings.tapToRetry}"
-            } else {
-                "${strings.failed} · ${strings.tapToRetry}"
-            }
-            Row(
+            Text(
+                text = strings.failed,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                color = colors.destructive,
                 modifier = Modifier
-                    .padding(top = 3.dp, end = 6.dp)
-                    .clickable { onRetry() },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = colors.destructive, modifier = Modifier.size(13.dp))
-                Spacer(Modifier.width(3.dp))
-                Text(
-                    text = failedLabel,
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                    color = colors.destructive,
-                )
-            }
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onFailedTap)
+                    .padding(top = 3.dp, end = 6.dp, start = 6.dp, bottom = 1.dp),
+            )
         } else if (isLastOutgoing) {
             val simSuffix = if (activeSims.size >= 2 && message.subId >= 0) {
                 activeSims.firstOrNull { it.subscriptionId == message.subId }?.let { " · ${strings.simPrefix} ${it.slotIndex + 1}" }.orEmpty()

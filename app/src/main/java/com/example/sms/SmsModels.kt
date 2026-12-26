@@ -59,6 +59,9 @@ data class ConversationItem(
     val lastMessageOutgoing: Boolean,
     val colorIndex: Int,
     val isKnownContact: Boolean = false,
+    val chatBackgroundKey: String? = null,
+    val hasCustomAvatar: Boolean = false,
+    val hasCustomName: Boolean = false,
 )
 
 @Immutable

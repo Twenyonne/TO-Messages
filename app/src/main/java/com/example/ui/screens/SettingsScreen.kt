@@ -27,6 +27,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Language
@@ -79,6 +81,8 @@ fun SettingsScreen(
     onPreviewReceiveSound: () -> Unit,
     onResetCustomSounds: () -> Unit,
     onDeliveryReportsChange: (Boolean) -> Unit,
+    onSendReactionsAsSmsChange: (Boolean) -> Unit,
+    onIncludeReplyQuoteSmsChange: (Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
     BackHandler { onBack() }
@@ -221,6 +225,67 @@ fun SettingsScreen(
                             checked = preferences.deliveryReportsEnabled,
                             onCheckedChange = onDeliveryReportsChange,
                             testTag = "delivery_reports_switch",
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(22.dp))
+
+                // Smart SMS Reactions & Replies Section (both default ON)
+                IosGroupedSection(header = strings.smartSmsSection) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SettingsBadgeIcon(icon = Icons.Rounded.AutoAwesome, bg = Color(0xFFFF375F))
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.sendReactionsAsSms,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = colors.label,
+                            )
+                            Text(
+                                text = strings.sendReactionsAsSmsHint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.secondaryLabel,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        IosSwitch(
+                            checked = preferences.sendReactionsAsSms,
+                            onCheckedChange = onSendReactionsAsSmsChange,
+                            testTag = "send_reactions_sms_switch",
+                        )
+                    }
+                    IosInsetDivider(startPadding = 58.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SettingsBadgeIcon(icon = Icons.Rounded.ChatBubbleOutline, bg = Color(0xFF007AFF))
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.includeReplyQuoteSms,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = colors.label,
+                            )
+                            Text(
+                                text = strings.includeReplyQuoteSmsHint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.secondaryLabel,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        IosSwitch(
+                            checked = preferences.includeReplyQuoteSms,
+                            onCheckedChange = onIncludeReplyQuoteSmsChange,
+                            testTag = "include_reply_quote_switch",
                         )
                     }
                 }

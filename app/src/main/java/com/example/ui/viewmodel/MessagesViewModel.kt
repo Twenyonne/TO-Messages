@@ -54,6 +54,7 @@ class MessagesViewModel(
     val preferences: StateFlow<AppPreferences> = preferencesManager.preferences
 
     private val _screenStack = MutableStateFlow<List<AppScreen>>(listOf(AppScreen.Conversations))
+    val screenStack: StateFlow<List<AppScreen>> = _screenStack.asStateFlow()
     val currentScreen: StateFlow<AppScreen> = _screenStack
         .map { it.lastOrNull() ?: AppScreen.Conversations }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppScreen.Conversations)
@@ -122,12 +123,14 @@ class MessagesViewModel(
         val metaMap = metaList.associateBy { it.threadId }
         rawList.map { raw ->
             val meta = metaMap[raw.threadId]
+            val customName = meta?.customName?.takeIf { it.isNotBlank() }
+            val customAvatar = meta?.customAvatarUri?.takeIf { it.isNotBlank() }
             ConversationItem(
                 threadId = raw.threadId,
                 address = raw.address,
-                displayName = raw.displayName,
-                photoUri = raw.photoUri,
-                snippet = raw.snippet,
+                displayName = customName ?: raw.displayName,
+                photoUri = customAvatar ?: raw.photoUri,
+                snippet = com.example.sms.SmsSmartFormat.cleanPreviewForList(raw.snippet),
                 timestamp = raw.timestamp,
                 unreadCount = raw.unreadCount,
                 isPinned = meta?.isPinned == true,
@@ -139,6 +142,9 @@ class MessagesViewModel(
                 lastMessageOutgoing = raw.lastMessageOutgoing,
                 colorIndex = raw.colorIndex,
                 isKnownContact = raw.isKnownContact,
+                chatBackgroundKey = meta?.chatBackgroundKey,
+                hasCustomAvatar = customAvatar != null,
+                hasCustomName = customName != null,
             )
         }.sortedWith(
             compareByDescending<ConversationItem> { it.isPinned }
@@ -172,7 +178,7 @@ class MessagesViewModel(
         activeMetaMessages,
     ) { rawList, metaList ->
         val metaMap = metaList.associateBy { it.messageId }
-        rawList.map { raw ->
+        val mapped = rawList.map { raw ->
             val meta = metaMap[raw.id]
             SmsMessageItem(
                 id = raw.id,
@@ -190,6 +196,7 @@ class MessagesViewModel(
                 errorCode = raw.errorCode,
             )
         }
+        com.example.sms.SmsSmartFormat.processThreadMessages(mapped)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val activeThreadMeta: StateFlow<ThreadMetaEntity?> = combine(
@@ -296,15 +303,21 @@ class MessagesViewModel(
         effect: SendEffect = SendEffect.NORMAL,
     ) {
         if (body.isBlank() || address.isBlank()) return
+        val prefs = preferences.value
+        val wireBody = if (prefs.includeReplyQuoteSms && !replyToPreview.isNullOrBlank()) {
+            com.example.sms.SmsSmartFormat.formatReplySms(body, replyToPreview)
+        } else {
+            body
+        }
         viewModelScope.launch {
             val result = smsRepo.sendSms(
                 address = address,
-                body = body,
+                body = wireBody,
                 subId = subId,
                 replyToMessageId = replyToMessageId,
                 replyToPreview = replyToPreview,
                 sendEffect = effect,
-                requestDeliveryReport = preferences.value.deliveryReportsEnabled,
+                requestDeliveryReport = prefs.deliveryReportsEnabled,
             )
             result.onSuccess { resolvedThreadId ->
                 soundManager.playSendSound()
@@ -365,6 +378,27 @@ class MessagesViewModel(
         }
     }
 
+    fun setThreadCustomName(threadId: Long, address: String, name: String?) {
+        hapticManager.tapLight()
+        viewModelScope.launch {
+            smsRepo.setThreadCustomName(threadId, address, name)
+        }
+    }
+
+    fun setThreadCustomAvatar(threadId: Long, address: String, sourceUri: android.net.Uri?) {
+        hapticManager.tapLight()
+        viewModelScope.launch {
+            smsRepo.setThreadCustomAvatar(threadId, address, sourceUri)
+        }
+    }
+
+    fun setThreadChatBackground(threadId: Long, address: String, wallpaperKey: String?) {
+        hapticManager.tapLight()
+        viewModelScope.launch {
+            smsRepo.setThreadChatBackground(threadId, address, wallpaperKey)
+        }
+    }
+
     fun markThreadRead(threadId: Long, read: Boolean) {
         hapticManager.tapLight()
         viewModelScope.launch {
@@ -402,11 +436,36 @@ class MessagesViewModel(
         }
     }
 
-    fun toggleReaction(messageId: Long, threadId: Long, emoji: String) {
+    fun toggleReaction(
+        messageId: Long,
+        threadId: Long,
+        emoji: String,
+        targetBody: String = "",
+        address: String = "",
+        subId: Int = -1,
+        currentReaction: String? = null,
+    ) {
         soundManager.playTapbackPop()
         hapticManager.tapSend()
+        val prefs = preferences.value
+        val isAdding = currentReaction != emoji
+        val isSenderIdOnly = address.any { it.isLetter() }
         viewModelScope.launch {
             smsRepo.setMessageReaction(messageId, threadId, emoji)
+            if (isAdding && prefs.sendReactionsAsSms && address.isNotBlank() && targetBody.isNotBlank() && !isSenderIdOnly) {
+                val reactionText = com.example.sms.SmsSmartFormat.formatReactionSms(
+                    emoji = emoji,
+                    targetBody = targetBody,
+                    isPersian = prefs.language == AppLanguage.PERSIAN,
+                )
+                smsRepo.sendSms(
+                    address = address,
+                    body = reactionText,
+                    subId = subId,
+                    requestDeliveryReport = prefs.deliveryReportsEnabled,
+                )
+                _refreshTick.value += 1
+            }
         }
     }
 
@@ -454,6 +513,16 @@ class MessagesViewModel(
     fun setDeliveryReportsEnabled(enabled: Boolean) {
         hapticManager.tapLight()
         preferencesManager.setDeliveryReportsEnabled(enabled)
+    }
+
+    fun setSendReactionsAsSms(enabled: Boolean) {
+        hapticManager.tapLight()
+        preferencesManager.setSendReactionsAsSms(enabled)
+    }
+
+    fun setIncludeReplyQuoteSms(enabled: Boolean) {
+        hapticManager.tapLight()
+        preferencesManager.setIncludeReplyQuoteSms(enabled)
     }
 
     fun resetCustomSounds() {

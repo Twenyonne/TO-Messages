@@ -695,6 +695,49 @@ class SmsRepository(
         metaDao.upsertThreadMeta(current.copy(address = address, preferredSubId = subId))
     }
 
+    suspend fun setThreadCustomName(threadId: Long, address: String, name: String?) = withContext(Dispatchers.IO) {
+        val current = metaDao.getThreadMeta(threadId) ?: ThreadMetaEntity(threadId = threadId, address = address)
+        val clean = name?.trim()?.takeIf { it.isNotEmpty() }
+        metaDao.upsertThreadMeta(current.copy(address = address.ifBlank { current.address }, customName = clean))
+    }
+
+    suspend fun setThreadCustomAvatar(threadId: Long, address: String, sourceUri: Uri?) = withContext(Dispatchers.IO) {
+        val current = metaDao.getThreadMeta(threadId) ?: ThreadMetaEntity(threadId = threadId, address = address)
+        val storedPath: String? = if (sourceUri == null) {
+            // Delete previous local copy if any
+            current.customAvatarUri?.removePrefix("file://")?.let { old ->
+                try { java.io.File(old).delete() } catch (_: Exception) {}
+            }
+            null
+        } else {
+            try {
+                val dir = java.io.File(appContext.filesDir, "avatars").apply { mkdirs() }
+                val dest = java.io.File(dir, "thread_${threadId}_${System.currentTimeMillis()}.jpg")
+                resolver.openInputStream(sourceUri)?.use { input ->
+                    dest.outputStream().use { output -> input.copyTo(output) }
+                }
+                current.customAvatarUri?.removePrefix("file://")?.let { old ->
+                    try { java.io.File(old).delete() } catch (_: Exception) {}
+                }
+                Uri.fromFile(dest).toString()
+            } catch (e: Exception) {
+                Log.w("SmsRepository", "Failed saving custom avatar", e)
+                current.customAvatarUri
+            }
+        }
+        metaDao.upsertThreadMeta(current.copy(address = address.ifBlank { current.address }, customAvatarUri = storedPath))
+    }
+
+    suspend fun setThreadChatBackground(threadId: Long, address: String, wallpaperKey: String?) = withContext(Dispatchers.IO) {
+        val current = metaDao.getThreadMeta(threadId) ?: ThreadMetaEntity(threadId = threadId, address = address)
+        metaDao.upsertThreadMeta(
+            current.copy(
+                address = address.ifBlank { current.address },
+                chatBackgroundKey = wallpaperKey?.takeIf { it.isNotBlank() && it != "default" },
+            )
+        )
+    }
+
     suspend fun setMessageReaction(messageId: Long, threadId: Long, emoji: String?) = withContext(Dispatchers.IO) {
         val current = metaDao.getMessageMeta(messageId) ?: MessageMetaEntity(messageId = messageId, threadId = threadId)
         val nextEmoji = if (current.reactionEmoji == emoji) null else emoji

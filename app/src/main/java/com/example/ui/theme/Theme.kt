@@ -16,6 +16,7 @@ import com.example.i18n.PersianStrings
 
 val LocalIosColors = staticCompositionLocalOf { LightIosColors }
 val LocalAppStrings = staticCompositionLocalOf<AppStrings> { EnglishStrings }
+val LocalAppLanguage = staticCompositionLocalOf { AppLanguage.ENGLISH }
 
 enum class AppThemeMode { SYSTEM, LIGHT, DARK }
 enum class AppLanguage(val code: String) {
@@ -73,6 +74,7 @@ fun TOMessagesTheme(
     CompositionLocalProvider(
         LocalIosColors provides iosColors,
         LocalAppStrings provides strings,
+        LocalAppLanguage provides language,
         LocalLayoutDirection provides direction,
     ) {
         MaterialTheme(

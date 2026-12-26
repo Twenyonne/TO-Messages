@@ -12,13 +12,47 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.launch
 import com.example.sms.SmsNotificationHelper
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.ContactInfoScreen
@@ -46,7 +80,9 @@ class MainActivity : ComponentActivity() {
 
             val context = LocalContext.current
             val prefs by vm.preferences.collectAsStateWithLifecycle()
-            val screen by vm.currentScreen.collectAsStateWithLifecycle()
+            val screenStack by vm.screenStack.collectAsStateWithLifecycle()
+            val screen = screenStack.lastOrNull() ?: AppScreen.Conversations
+            val previousScreen = if (screenStack.size >= 2) screenStack[screenStack.lastIndex - 1] else null
             val conversations by vm.conversations.collectAsStateWithLifecycle()
             val activeMessages by vm.activeMessages.collectAsStateWithLifecycle()
             val activeThreadMeta by vm.activeThreadMeta.collectAsStateWithLifecycle()
@@ -121,12 +157,8 @@ class MainActivity : ComponentActivity() {
                 themeMode = prefs.themeMode,
                 language = prefs.language,
             ) {
-                Crossfade(
-                    targetState = screen,
-                    animationSpec = tween(180),
-                    label = "screen_crossfade",
-                ) { current ->
-                    when (current) {
+                val renderScreen: @Composable (AppScreen) -> Unit = { target ->
+                    when (target) {
                         is AppScreen.Conversations -> {
                             ConversationsScreen(
                                 conversations = conversations,
@@ -163,13 +195,13 @@ class MainActivity : ComponentActivity() {
                         }
 
                         is AppScreen.Chat -> {
-                            val convo = conversations.firstOrNull { it.threadId == current.threadId }
+                            val convo = conversations.firstOrNull { it.threadId == target.threadId }
                             ChatScreen(
-                                threadId = current.threadId,
-                                address = current.address,
-                                displayName = convo?.displayName ?: current.initialName ?: current.address,
+                                threadId = target.threadId,
+                                address = target.address,
+                                displayName = convo?.displayName ?: target.initialName ?: target.address,
                                 photoUri = convo?.photoUri,
-                                colorIndex = convo?.colorIndex ?: kotlin.math.abs(current.address.hashCode()),
+                                colorIndex = convo?.colorIndex ?: kotlin.math.abs(target.address.hashCode()),
                                 messages = activeMessages,
                                 isLoaded = isMessagesLoaded,
                                 initialDraft = activeThreadMeta?.draftText ?: convo?.draftText.orEmpty(),
@@ -178,26 +210,37 @@ class MainActivity : ComponentActivity() {
                                 activeSims = activeSims,
                                 defaultSmsSubId = defaultSmsSubId,
                                 preferredSubId = activeThreadMeta?.preferredSubId ?: convo?.preferredSubId ?: -1,
+                                chatBackgroundKey = activeThreadMeta?.chatBackgroundKey ?: convo?.chatBackgroundKey,
                                 activeEffect = activeEffect,
                                 onClearEffect = vm::clearActiveEffect,
                                 onBack = vm::navigateBack,
                                 onOpenContactInfo = {
-                                    vm.openContactInfo(current.threadId, current.address)
+                                    vm.openContactInfo(target.threadId, target.address)
                                 },
                                 onSendMessage = { body, subId, replyTo, effect ->
                                     vm.sendMessage(
-                                        address = current.address,
+                                        address = target.address,
                                         body = body,
-                                        threadId = current.threadId,
+                                        threadId = target.threadId,
                                         subId = subId,
                                         replyToMessageId = replyTo?.id,
                                         replyToPreview = replyTo?.body,
                                         effect = effect,
                                     )
                                 },
-                                onSaveDraft = { draft -> vm.saveDraft(current.threadId, current.address, draft) },
-                                onSelectSim = { subId -> vm.setPreferredSim(current.threadId, current.address, subId) },
-                                onReactMessage = { msg, emoji -> vm.toggleReaction(msg.id, current.threadId, emoji) },
+                                onSaveDraft = { draft -> vm.saveDraft(target.threadId, target.address, draft) },
+                                onSelectSim = { subId -> vm.setPreferredSim(target.threadId, target.address, subId) },
+                                onReactMessage = { msg, emoji, subId ->
+                                    vm.toggleReaction(
+                                        messageId = msg.id,
+                                        threadId = target.threadId,
+                                        emoji = emoji,
+                                        targetBody = msg.body,
+                                        address = target.address,
+                                        subId = subId,
+                                        currentReaction = msg.reactionEmoji,
+                                    )
+                                },
                                 onDeleteMessage = { msg -> vm.deleteMessage(msg.id) },
                             )
                         }
@@ -215,23 +258,35 @@ class MainActivity : ComponentActivity() {
                         }
 
                         is AppScreen.ContactInfoView -> {
-                            val convo = conversations.firstOrNull { it.threadId == current.threadId }
+                            val convo = conversations.firstOrNull { it.threadId == target.threadId }
                             ContactInfoScreen(
-                                displayName = convo?.displayName ?: current.address,
-                                address = current.address,
+                                displayName = convo?.displayName ?: target.address,
+                                address = target.address,
                                 photoUri = convo?.photoUri,
-                                colorIndex = convo?.colorIndex ?: kotlin.math.abs(current.address.hashCode()),
+                                colorIndex = convo?.colorIndex ?: kotlin.math.abs(target.address.hashCode()),
                                 isPinned = convo?.isPinned ?: false,
                                 isMuted = convo?.isMuted ?: false,
                                 globalBubbleStyle = prefs.bubbleStyle,
                                 bubbleStyleOverride = activeThreadMeta?.bubbleStyleOverride ?: convo?.bubbleStyleOverride,
+                                hasCustomAvatar = convo?.hasCustomAvatar ?: false,
+                                hasCustomName = convo?.hasCustomName ?: false,
+                                chatBackgroundKey = activeThreadMeta?.chatBackgroundKey ?: convo?.chatBackgroundKey,
                                 onBack = vm::navigateBack,
-                                onTogglePin = { vm.togglePin(current.threadId, current.address) },
-                                onToggleMute = { vm.toggleMute(current.threadId, current.address) },
+                                onTogglePin = { vm.togglePin(target.threadId, target.address) },
+                                onToggleMute = { vm.toggleMute(target.threadId, target.address) },
                                 onSetBubbleOverride = { style ->
-                                    vm.setThreadBubbleOverride(current.threadId, current.address, style)
+                                    vm.setThreadBubbleOverride(target.threadId, target.address, style)
                                 },
-                                onDeleteThread = { vm.deleteThread(current.threadId, returnHome = true) },
+                                onSetCustomAvatar = { uri ->
+                                    vm.setThreadCustomAvatar(target.threadId, target.address, uri)
+                                },
+                                onSetCustomName = { name ->
+                                    vm.setThreadCustomName(target.threadId, target.address, name)
+                                },
+                                onSetChatBackground = { key ->
+                                    vm.setThreadChatBackground(target.threadId, target.address, key)
+                                },
+                                onDeleteThread = { vm.deleteThread(target.threadId, returnHome = true) },
                             )
                         }
 
@@ -252,9 +307,160 @@ class MainActivity : ComponentActivity() {
                                 onPreviewReceiveSound = { vm.soundManager.playReceiveSound() },
                                 onResetCustomSounds = vm::resetCustomSounds,
                                 onDeliveryReportsChange = vm::setDeliveryReportsEnabled,
+                                onSendReactionsAsSmsChange = vm::setSendReactionsAsSms,
+                                onIncludeReplyQuoteSmsChange = vm::setIncludeReplyQuoteSms,
                                 onBack = vm::navigateBack,
                             )
                         }
+                    }
+                }
+
+                // Telegram/iOS-style interactive edge swipe-back + layered push/pop transitions
+                var prevStackSize by remember { mutableIntStateOf(screenStack.size) }
+                val isForward = screenStack.size >= prevStackSize
+                LaunchedEffect(screenStack.size) { prevStackSize = screenStack.size }
+
+                val scope = rememberCoroutineScope()
+                val density = LocalDensity.current
+                val dragOffsetPx = remember { Animatable(0f) }
+                var isDraggingBack by remember { mutableStateOf(false) }
+                var skipNextTransition by remember { mutableStateOf(false) }
+
+                LaunchedEffect(screenStack) {
+                    dragOffsetPx.snapTo(0f)
+                    isDraggingBack = false
+                    if (skipNextTransition) {
+                        kotlinx.coroutines.delay(16)
+                        skipNextTransition = false
+                    }
+                }
+
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+                    val swipeProgress = (dragOffsetPx.value / widthPx).coerceIn(0f, 1f)
+                    val isRtl = prefs.language.isRtl
+                    val canSwipeBack = previousScreen != null && screen !is AppScreen.NewMessage
+
+                    // Under-layer screen visible during interactive swipe-back with subtle parallax & scrim
+                    if (previousScreen != null && isDraggingBack && swipeProgress > 0.001f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    val shift = widthPx * 0.28f * (1f - swipeProgress)
+                                    translationX = if (isRtl) shift else -shift
+                                },
+                        ) {
+                            renderScreen(previousScreen)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.22f * (1f - swipeProgress))),
+                            )
+                        }
+                    }
+
+                    // Active foreground screen with smooth animated push/pop + edge shadow during drag
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                if (isDraggingBack) {
+                                    translationX = if (isRtl) -dragOffsetPx.value else dragOffsetPx.value
+                                }
+                            },
+                    ) {
+                        AnimatedContent(
+                            targetState = screen,
+                            transitionSpec = {
+                                if (skipNextTransition) {
+                                    androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+                                } else if (targetState is AppScreen.NewMessage) {
+                                    (slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(220))) togetherWith
+                                        fadeOut(tween(180))
+                                } else if (initialState is AppScreen.NewMessage) {
+                                    fadeIn(tween(220)) togetherWith
+                                        (slideOutVertically(tween(260, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(180)))
+                                } else if (isForward) {
+                                    val sign = if (isRtl) -1 else 1
+                                    (slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { sign * it } + fadeIn(tween(220))) togetherWith
+                                        (slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { -sign * (it / 4) } + fadeOut(tween(220)))
+                                } else {
+                                    val sign = if (isRtl) -1 else 1
+                                    (slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { -sign * (it / 4) } + fadeIn(tween(220))) togetherWith
+                                        (slideOutHorizontally(tween(280, easing = FastOutSlowInEasing)) { sign * it } + fadeOut(tween(200)))
+                                }
+                            },
+                            label = "ios_screen_transition",
+                        ) { target ->
+                            renderScreen(target)
+                        }
+
+                        // Soft trailing edge shadow during drag-back
+                        if (isDraggingBack && swipeProgress > 0.001f) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .fillMaxHeight()
+                                    .width(18.dp)
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            if (isRtl) {
+                                                listOf(Color.Black.copy(alpha = 0.16f * (1f - swipeProgress)), Color.Transparent)
+                                            } else {
+                                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.16f * (1f - swipeProgress)))
+                                            }
+                                        )
+                                    ),
+                            )
+                        }
+                    }
+
+                    // Invisible edge swipe-back handle (supports Telegram/iOS left-to-right drag in LTR, right-to-left in RTL)
+                    if (canSwipeBack) {
+                        var lastVelocitySign by remember { mutableFloatStateOf(0f) }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .fillMaxHeight()
+                                .width(28.dp)
+                                .pointerInput(screen, isRtl, widthPx) {
+                                    detectHorizontalDragGestures(
+                                        onDragStart = {
+                                            isDraggingBack = true
+                                            lastVelocitySign = 0f
+                                        },
+                                        onDragEnd = {
+                                            val shouldPop = dragOffsetPx.value > widthPx * 0.30f || lastVelocitySign > 10f
+                                            scope.launch {
+                                                if (shouldPop) {
+                                                    dragOffsetPx.animateTo(widthPx, tween(210, easing = FastOutSlowInEasing))
+                                                    skipNextTransition = true
+                                                    isDraggingBack = false
+                                                    dragOffsetPx.snapTo(0f)
+                                                    vm.navigateBack()
+                                                } else {
+                                                    dragOffsetPx.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium))
+                                                    isDraggingBack = false
+                                                }
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            scope.launch {
+                                                dragOffsetPx.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium))
+                                                isDraggingBack = false
+                                            }
+                                        },
+                                        onHorizontalDrag = { change, dragAmount ->
+                                            val delta = if (isRtl) -dragAmount else dragAmount
+                                            lastVelocitySign = delta
+                                            val next = (dragOffsetPx.value + delta).coerceIn(0f, widthPx)
+                                            scope.launch { dragOffsetPx.snapTo(next) }
+                                            if (delta > 0f) change.consume()
+                                        },
+                                    )
+                                },
+                        )
                     }
                 }
             }

@@ -427,6 +427,7 @@ fun ConversationsScreen(
                     key = { it.threadId },
                 ) { item ->
                     val isSelected = item.threadId in selectedIds
+                    Column(modifier = Modifier.animateItem()) {
                     if (isEditMode) {
                         ConversationRowContent(
                             item = item,
@@ -499,6 +500,7 @@ fun ConversationsScreen(
                         )
                     }
                     IosInsetDivider(startPadding = 78.dp)
+                    }
                 }
             }
 
