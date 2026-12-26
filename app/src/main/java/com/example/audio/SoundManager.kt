@@ -2,6 +2,7 @@ package com.example.audio
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.SoundPool
 import android.net.Uri
@@ -16,9 +17,11 @@ class SoundManager(
     private val preferencesManager: PreferencesManager,
 ) {
     private val appContext = context.applicationContext
+    private val audioManager = appContext.getSystemService(AudioManager::class.java)
     private val audioAttrs = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT)
+        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+        .setLegacyStreamType(AudioManager.STREAM_NOTIFICATION)
         .build()
 
     private val loadedSamples = ConcurrentHashMap<Int, Boolean>()
@@ -53,22 +56,28 @@ class SoundManager(
         tapbackId = soundPool.load(appContext, R.raw.snd_tapback_pop, 1)
     }
 
+    private fun canPlayNotificationAudio(): Boolean {
+        if (!preferencesManager.preferences.value.soundsEnabled) return false
+        val ringerMode = audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
+        return ringerMode == AudioManager.RINGER_MODE_NORMAL
+    }
+
     fun playSendSound() {
+        if (!canPlayNotificationAudio()) return
         val prefs = preferencesManager.preferences.value
-        if (!prefs.soundsEnabled) return
         val customUri = prefs.customSendSoundUri
         if (customUri != null && playCustomUri(customUri)) return
         playOrFallback(sendId, R.raw.snd_send_whoosh, 1.0f)
     }
 
     fun playReceivedInChatSound() {
-        if (!preferencesManager.preferences.value.soundsEnabled) return
+        if (!canPlayNotificationAudio()) return
         playOrFallback(receivedInChatId, R.raw.snd_received_in_chat, 1.0f)
     }
 
     fun playReceiveSound(overrideChime: ReceiveChime? = null) {
+        if (!canPlayNotificationAudio()) return
         val prefs = preferencesManager.preferences.value
-        if (!prefs.soundsEnabled) return
         if (overrideChime == null) {
             val customUri = prefs.customReceiveSoundUri
             if (customUri != null && playCustomUri(customUri)) return
@@ -83,7 +92,7 @@ class SoundManager(
     }
 
     fun playTapbackPop() {
-        if (!preferencesManager.preferences.value.soundsEnabled) return
+        if (!canPlayNotificationAudio()) return
         playOrFallback(tapbackId, R.raw.snd_tapback_pop, 0.85f)
     }
 

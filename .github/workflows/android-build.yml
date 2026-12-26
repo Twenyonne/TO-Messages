@@ -1,13 +1,22 @@
-name: Build & Sign TO Messages APK
+name: Build & Release TO Messages APK
 
 on:
   push:
     branches: [ main, master ]
+    tags:
+      - 'v*'
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional version tag to publish a GitHub Release (e.g. v1.5.0)'
+        required: false
+        default: ''
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -55,11 +64,29 @@ jobs:
             -Pandroid.injected.signing.key.password="$KEY_PASSWORD" \
             --no-daemon
 
-      - name: Verify APK signature
+      - name: Verify APK signature & package name
+        id: apk
         run: |
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
-          APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
-          "$APKSIGNER" verify --print-certs "$APK"
+          RAW_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          test -n "$RAW_APK"
+          "$APKSIGNER" verify --print-certs "$RAW_APK"
+
+          APP_VERSION=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
+          TAG_NAME=""
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG_NAME="${GITHUB_REF#refs/tags/}"
+          elif [ -n "${{ github.event.inputs.release_tag }}" ]; then
+            TAG_NAME="${{ github.event.inputs.release_tag }}"
+          fi
+
+          FILE_LABEL="${TAG_NAME:-v${APP_VERSION}}"
+          OUT_APK="TO-Messages-${FILE_LABEL}.apk"
+          cp "$RAW_APK" "$OUT_APK"
+
+          echo "app_version=$APP_VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
+          echo "apk_path=$OUT_APK" >> "$GITHUB_OUTPUT"
 
       - name: Clean up temporary keystore
         if: always()
@@ -69,5 +96,20 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: TO-Messages-signed-release-apk
-          path: app/build/outputs/apk/release/*.apk
+          path: ${{ steps.apk.outputs.apk_path }}
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: steps.apk.outputs.tag_name != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.apk.outputs.tag_name }}"
+          APK="${{ steps.apk.outputs.apk_path }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --clobber
+          else
+            gh release create "$TAG" "$APK" \
+              --title "TO Messages $TAG" \
+              --generate-notes
+          fi

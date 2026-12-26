@@ -3,6 +3,7 @@ package com.example
 import android.Manifest
 import android.app.role.RoleManager
 import android.content.Intent
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Telephony
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -71,6 +73,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        volumeControlStream = AudioManager.STREAM_NOTIFICATION
 
         val app = application as TOMessagesApp
         val factory = MessagesViewModel.Factory(app.container)
@@ -454,10 +457,40 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // Active foreground screen with solid opaque Telegram/iOS push/pop + edge shadow during drag
+                    // Active foreground screen with solid opaque Telegram/iOS push/pop + interactive swipe-back everywhere
+                    val swipeModifier = if (previousScreen != null && screen !is AppScreen.Chat) {
+                        Modifier.pointerInput(screen, isRtl, widthPx) {
+                            var isBackDrag = false
+                            detectHorizontalDragGestures(
+                                onDragStart = { isBackDrag = false },
+                                onDragEnd = {
+                                    if (isBackDrag) handleSwipeBackEnd()
+                                    isBackDrag = false
+                                },
+                                onDragCancel = {
+                                    if (isBackDrag) handleSwipeBackCancel()
+                                    isBackDrag = false
+                                },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    val backDelta = if (isRtl) -dragAmount else dragAmount
+                                    if (!isBackDrag && kotlin.math.abs(dragAmount) > 2f && backDelta > 0f) {
+                                        isBackDrag = true
+                                    }
+                                    if (isBackDrag) {
+                                        change.consume()
+                                        handleSwipeBackDrag(backDelta)
+                                    }
+                                },
+                            )
+                        }
+                    } else {
+                        Modifier
+                    }
+
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
+                            .then(swipeModifier)
                             .graphicsLayer {
                                 if (isDraggingBack) {
                                     translationX = if (isRtl) -dragOffsetPx.value else dragOffsetPx.value
@@ -522,31 +555,6 @@ class MainActivity : ComponentActivity() {
                                     ),
                             )
                         }
-                    }
-
-                    // Fallback edge swipe-back handle for Settings/Filters/ContactInfo (Chat handles full-screen drag directly)
-                    if (canEdgeSwipeBack) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterStart)
-                                .fillMaxHeight()
-                                .width(40.dp)
-                                .pointerInput(screen, isRtl, widthPx) {
-                                    detectHorizontalDragGestures(
-                                        onDragStart = {
-                                            isDraggingBack = true
-                                            lastVelocitySign = 0f
-                                        },
-                                        onDragEnd = { handleSwipeBackEnd() },
-                                        onDragCancel = { handleSwipeBackCancel() },
-                                        onHorizontalDrag = { change, dragAmount ->
-                                            val delta = if (isRtl) -dragAmount else dragAmount
-                                            handleSwipeBackDrag(delta)
-                                            if (delta > 0f) change.consume()
-                                        },
-                                    )
-                                },
-                        )
                     }
                 }
             }

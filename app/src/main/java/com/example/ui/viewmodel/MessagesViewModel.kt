@@ -264,7 +264,6 @@ class MessagesViewModel(
                 hasMore = expanded.second
             }
             _hasOlderMessages.value = hasMore
-            _isMessagesLoaded.value = true
             list
         }
     }.flowOn(Dispatchers.IO)
@@ -279,7 +278,8 @@ class MessagesViewModel(
     val activeMessages: StateFlow<List<SmsMessageItem>> = combine(
         activeRawMessages,
         activeMetaMessages,
-    ) { rawList, metaList ->
+        _activeThreadId,
+    ) { rawList, metaList, activeId ->
         val metaMap = metaList.associateBy { it.messageId }
         val localReactionIds = metaList
             .filter { !it.reactionEmoji.isNullOrBlank() }
@@ -302,7 +302,11 @@ class MessagesViewModel(
                 errorCode = raw.errorCode,
             )
         }
-        com.example.sms.SmsSmartFormat.processThreadMessagesWithMeta(mapped, localReactionIds).messages
+        val result = com.example.sms.SmsSmartFormat.processThreadMessagesWithMeta(mapped, localReactionIds).messages
+        if (activeId == null || activeId <= 0L || mapped.isNotEmpty() || _hasOlderMessages.value == false) {
+            _isMessagesLoaded.value = true
+        }
+        result
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -421,6 +425,7 @@ class MessagesViewModel(
     }
 
     fun openFilters() {
+        if (_screenStack.value.lastOrNull() is AppScreen.Filters) return
         _screenStack.value = _screenStack.value + AppScreen.Filters
         hapticManager.tapLight()
     }
@@ -441,17 +446,21 @@ class MessagesViewModel(
     }
 
     fun openNewMessage() {
+        if (_screenStack.value.lastOrNull() is AppScreen.NewMessage) return
         _screenStack.value = _screenStack.value + AppScreen.NewMessage
         searchContacts("")
         hapticManager.tapLight()
     }
 
     fun openSettings() {
+        if (_screenStack.value.lastOrNull() is AppScreen.Settings) return
         _screenStack.value = _screenStack.value + AppScreen.Settings
         hapticManager.tapLight()
     }
 
     fun openContactInfo(threadId: Long, address: String) {
+        val top = _screenStack.value.lastOrNull()
+        if (top is AppScreen.ContactInfoView && top.threadId == threadId) return
         _screenStack.value = _screenStack.value + AppScreen.ContactInfoView(threadId, address)
         hapticManager.tapLight()
     }

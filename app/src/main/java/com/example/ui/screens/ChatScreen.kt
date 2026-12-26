@@ -23,11 +23,14 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -36,14 +39,17 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -59,6 +65,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -120,6 +127,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -312,26 +320,39 @@ fun ChatScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Auto-scroll and pulse whenever a reaction arrives or updates on any message while chat is open
+    // Only pulse/scroll when a live reaction arrives or changes on an already-seeded chat (never on open or pagination)
     LaunchedEffect(isLoaded, messages) {
         if (!isLoaded) return@LaunchedEffect
         val currentMap = messages.associate { it.id to it.reactionEmoji }
         if (!hasSeededReactions) {
+            if (messages.isEmpty()) {
+                delay(180)
+                if (!hasSeededReactions) {
+                    prevReactionsById = emptyMap()
+                    hasSeededReactions = true
+                }
+                return@LaunchedEffect
+            }
             prevReactionsById = currentMap
             hasSeededReactions = true
             return@LaunchedEffect
         }
         val changedEntry = currentMap.entries.firstOrNull { (id, emoji) ->
-            emoji != null && prevReactionsById[id] != emoji
+            emoji != null &&
+                id in prevReactionsById &&
+                prevReactionsById[id] != emoji
         }
         prevReactionsById = currentMap
         if (changedEntry != null) {
             val targetIdx = messages.indexOfFirst { it.id == changedEntry.key }
             if (targetIdx >= 0) {
                 val revIdx = (messages.lastIndex - targetIdx).coerceAtLeast(0)
+                val isCurrentlyVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == revIdx }
                 pulseTargetId = changedEntry.key
                 pulseNonce += 1
-                listState.animateScrollToItem(revIdx)
+                if (!isCurrentlyVisible) {
+                    listState.animateScrollToItem(revIdx)
+                }
             }
         }
     }
@@ -790,6 +811,69 @@ fun ChatScreen(
                                 }
                             }
                         }
+                    }
+
+                    // Interactive sleek right-edge scrollbar (appears smoothly while scrolling or dragging)
+                    if (reversedMessages.size > 8) {
+                        ChatGlassScrollbar(
+                            listState = listState,
+                            accentColor = sendAccent,
+                            modifier = Modifier
+                                .align(AbsoluteAlignment.TopRight)
+                                .padding(
+                                    top = topBarHeightDp + 10.dp,
+                                    bottom = bottomBarHeightDp + 10.dp,
+                                    end = 4.dp,
+                                ),
+                        )
+                    }
+                }
+            }
+
+            // Smooth animated floating "Jump to Latest" button when scrolled upward
+            val showScrollToBottom by remember(isSearchActive) {
+                derivedStateOf {
+                    !isSearchActive && listState.firstVisibleItemIndex >= 3
+                }
+            }
+            AnimatedVisibility(
+                visible = showScrollToBottom,
+                enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.78f, animationSpec = spring(dampingRatio = 0.75f)),
+                exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.82f),
+                modifier = Modifier
+                    .align(AbsoluteAlignment.BottomRight)
+                    .padding(end = 16.dp, bottom = bottomBarHeightDp + 12.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (colors.isDark) Color(0xFF28282E).copy(alpha = 0.90f) else Color.White.copy(alpha = 0.94f),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .border(
+                            width = 0.75.dp,
+                            color = if (colors.isDark) Color.White.copy(alpha = 0.18f) else colors.separator.copy(alpha = 0.40f),
+                            shape = CircleShape,
+                        )
+                        .clickable {
+                            scope.launch {
+                                if (listState.firstVisibleItemIndex > 18) {
+                                    listState.scrollToItem(14)
+                                }
+                                listState.animateScrollToItem(0)
+                            }
+                        }
+                        .testTag("scroll_to_bottom_button"),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "Scroll to latest",
+                            tint = sendAccent,
+                            modifier = Modifier.size(24.dp),
+                        )
                     }
                 }
             }
@@ -2366,9 +2450,17 @@ private fun MessageBubbleRow(
                             }
                             .let {
                                 if (pulseGlow.value > 0.01f) {
+                                    it.drawWithContent {
+                                        drawContent()
+                                        drawRect(glowTint.copy(alpha = 0.22f * pulseGlow.value))
+                                    }
+                                } else it
+                            }
+                            .let {
+                                if (pulseGlow.value > 0.01f) {
                                     it.border(
                                         width = 2.dp,
-                                        color = glowTint.copy(alpha = 0.65f * pulseGlow.value),
+                                        color = glowTint.copy(alpha = 0.68f * pulseGlow.value),
                                         shape = bubbleShape,
                                     )
                                 } else it
@@ -2465,13 +2557,6 @@ private fun MessageBubbleRow(
                                     lineHeight = 22.sp,
                                 ),
                                 color = textColor,
-                            )
-                        }
-                        if (pulseGlow.value > 0.01f) {
-                            Box(
-                                modifier = Modifier
-                                    .matchParentSize()
-                                    .background(glowTint.copy(alpha = 0.20f * pulseGlow.value)),
                             )
                         }
                     }
@@ -2980,4 +3065,112 @@ private fun fetchBestLocationLink(context: Context, onResult: (String?) -> Unit)
         onResult(null)
     }
 }
+
+@Composable
+private fun ChatGlassScrollbar(
+    listState: LazyListState,
+    accentColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalIosColors.current
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+
+    var isDragging by remember { mutableStateOf(false) }
+    var visible by remember { mutableStateOf(false) }
+
+    val isScrolling = listState.isScrollInProgress
+    LaunchedEffect(isScrolling, isDragging) {
+        if (isScrolling || isDragging) {
+            visible = true
+        } else {
+            delay(1050)
+            visible = false
+        }
+    }
+
+    val scrollbarAlpha by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(durationMillis = if (visible) 140 else 320),
+        label = "chat_scrollbar_alpha",
+    )
+    val thumbWidth by animateDpAsState(
+        targetValue = if (isDragging) 6.5.dp else 4.dp,
+        animationSpec = spring(dampingRatio = 0.78f),
+        label = "chat_scrollbar_width",
+    )
+
+    val layoutInfo = listState.layoutInfo
+    val totalItems = layoutInfo.totalItemsCount
+    val visibleCount = layoutInfo.visibleItemsInfo.size
+    if (totalItems <= visibleCount || visibleCount == 0) return
+
+    val maxFirstIndex = (totalItems - visibleCount).coerceAtLeast(1)
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxHeight()
+            .width(22.dp)
+            .graphicsLayer { alpha = scrollbarAlpha },
+    ) {
+        val trackHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+        val minThumbPx = with(density) { 30.dp.toPx() }
+        val maxThumbPx = (trackHeightPx * 0.42f).coerceAtLeast(minThumbPx)
+        val thumbHeightPx = ((visibleCount.toFloat() / totalItems.toFloat()) * trackHeightPx)
+            .coerceIn(minThumbPx, maxThumbPx)
+        val availableRangePx = (trackHeightPx - thumbHeightPx).coerceAtLeast(1f)
+
+        val progressFromBottom = (listState.firstVisibleItemIndex.toFloat() / maxFirstIndex.toFloat()).coerceIn(0f, 1f)
+        val thumbTopFraction = 1f - progressFromBottom
+        val thumbOffsetPx = (thumbTopFraction * availableRangePx).roundToInt()
+
+        val thumbColor = when {
+            isDragging -> accentColor.copy(alpha = 0.92f)
+            colors.isDark -> Color.White.copy(alpha = 0.36f)
+            else -> Color.Black.copy(alpha = 0.28f)
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(totalItems, availableRangePx) {
+                    var dragTopPx = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { startOffset ->
+                            isDragging = true
+                            dragTopPx = (startOffset.y - thumbHeightPx / 2f).coerceIn(0f, availableRangePx)
+                            val frac = 1f - (dragTopPx / availableRangePx).coerceIn(0f, 1f)
+                            val targetIdx = (frac * maxFirstIndex).roundToInt().coerceIn(0, maxFirstIndex)
+                            scope.launch { listState.scrollToItem(targetIdx) }
+                        },
+                        onDragEnd = { isDragging = false },
+                        onDragCancel = { isDragging = false },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            dragTopPx = (dragTopPx + dragAmount).coerceIn(0f, availableRangePx)
+                            val frac = 1f - (dragTopPx / availableRangePx).coerceIn(0f, 1f)
+                            val targetIdx = (frac * maxFirstIndex).roundToInt().coerceIn(0, maxFirstIndex)
+                            scope.launch { listState.scrollToItem(targetIdx) }
+                        },
+                    )
+                },
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset { IntOffset(0, thumbOffsetPx) }
+                    .width(thumbWidth)
+                    .height(with(density) { thumbHeightPx.toDp() })
+                    .clip(CircleShape)
+                    .background(thumbColor)
+                    .border(
+                        width = 0.5.dp,
+                        color = if (colors.isDark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.45f),
+                        shape = CircleShape,
+                    ),
+            )
+        }
+    }
+}
+
 
