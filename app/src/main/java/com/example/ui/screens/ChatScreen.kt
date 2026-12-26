@@ -13,6 +13,7 @@ import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.provider.ContactsContract
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -80,6 +81,7 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -91,6 +93,7 @@ import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.SimCard
 import androidx.compose.material.icons.rounded.UnfoldLess
 import androidx.compose.material.icons.rounded.UnfoldMore
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -99,12 +102,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -122,12 +128,16 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
@@ -135,12 +145,15 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -154,6 +167,7 @@ import com.example.sms.MessageDeliveryStatus
 import com.example.sms.SendEffect
 import com.example.sms.SimCardInfo
 import com.example.sms.SmsMessageItem
+import com.example.sms.SmsSmartFormat
 import java.util.Calendar
 import java.util.Locale
 import com.example.sms.TapbackEmojis
@@ -229,6 +243,17 @@ fun ChatScreen(
     var showPlusSheet by remember { mutableStateOf(false) }
     var showEffectSheet by remember { mutableStateOf(false) }
     var showScheduleSheet by remember { mutableStateOf(false) }
+    var showLocationOffDialog by remember { mutableStateOf(false) }
+    var waitingForLocationEnable by remember { mutableStateOf(false) }
+    val draftFocusRequester = remember { FocusRequester() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Jump-to-message & zoom/glow highlight animation state (used by reply jumps & reactions)
+    var pulseTargetId by remember(threadId) { mutableStateOf<Long?>(null) }
+    var pulseNonce by remember(threadId) { mutableIntStateOf(0) }
+    var pendingReplyJump by remember(threadId) { mutableStateOf<Triple<Long?, String?, Int>?>(null) }
+    var prevReactionsById by remember(threadId) { mutableStateOf<Map<Long, String?>>(emptyMap()) }
+    var hasSeededReactions by remember(threadId) { mutableStateOf(false) }
 
     val contactPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickContact()
@@ -253,15 +278,82 @@ fun ChatScreen(
         }
     }
 
+    val startLocationFlowWithPermission: () -> Unit = {
+        if (isLocationProviderEnabled(context)) {
+            fetchAndInsertLocation()
+        } else {
+            showLocationOffDialog = true
+        }
+    }
+
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
         val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (granted) {
-            fetchAndInsertLocation()
+            startLocationFlowWithPermission()
         } else {
             Toast.makeText(context, strings.locationPermissionNeeded, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // Automatically continue fetching location once the user turns it on in Settings and returns
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && waitingForLocationEnable) {
+                waitingForLocationEnable = false
+                if (isLocationProviderEnabled(context)) {
+                    fetchAndInsertLocation()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Auto-scroll and pulse whenever a reaction arrives or updates on any message while chat is open
+    LaunchedEffect(isLoaded, messages) {
+        if (!isLoaded) return@LaunchedEffect
+        val currentMap = messages.associate { it.id to it.reactionEmoji }
+        if (!hasSeededReactions) {
+            prevReactionsById = currentMap
+            hasSeededReactions = true
+            return@LaunchedEffect
+        }
+        val changedEntry = currentMap.entries.firstOrNull { (id, emoji) ->
+            emoji != null && prevReactionsById[id] != emoji
+        }
+        prevReactionsById = currentMap
+        if (changedEntry != null) {
+            val targetIdx = messages.indexOfFirst { it.id == changedEntry.key }
+            if (targetIdx >= 0) {
+                val revIdx = (messages.lastIndex - targetIdx).coerceAtLeast(0)
+                pulseTargetId = changedEntry.key
+                pulseNonce += 1
+                listState.animateScrollToItem(revIdx)
+            }
+        }
+    }
+
+    // Complete a pending reply jump once older messages finish loading
+    LaunchedEffect(messages.size, pendingReplyJump) {
+        val req = pendingReplyJump ?: return@LaunchedEffect
+        val targetIdx = SmsSmartFormat.findReplyTargetIndex(
+            messages = messages,
+            replyToMessageId = req.first,
+            replyToPreview = req.second,
+            beforeIndex = req.third.coerceAtMost(messages.size),
+        )
+        if (targetIdx >= 0) {
+            val targetId = messages[targetIdx].id
+            val revIdx = (messages.lastIndex - targetIdx).coerceAtLeast(0)
+            pendingReplyJump = null
+            pulseTargetId = targetId
+            pulseNonce += 1
+            listState.animateScrollToItem(revIdx)
+        } else if (!hasOlderMessages) {
+            pendingReplyJump = null
         }
     }
 
@@ -642,6 +734,27 @@ fun ChatScreen(
                                     activeSims = activeSims,
                                     highlightQuery = if (isSearchActive) chatSearchQuery else "",
                                     isActiveSearchMatch = isSearchActive && searchMatchIndices.getOrNull(activeMatchPos) == origIndex,
+                                    highlightPulseNonce = if (msg.id == pulseTargetId) pulseNonce else 0,
+                                    onReplyQuoteClick = if (!msg.replyToPreview.isNullOrBlank()) {
+                                        {
+                                            val targetIdx = SmsSmartFormat.findReplyTargetIndex(
+                                                messages = messages,
+                                                replyToMessageId = msg.replyToMessageId,
+                                                replyToPreview = msg.replyToPreview,
+                                                beforeIndex = origIndex,
+                                            )
+                                            if (targetIdx >= 0) {
+                                                val targetId = messages[targetIdx].id
+                                                val revIdx = (messages.lastIndex - targetIdx).coerceAtLeast(0)
+                                                pulseTargetId = targetId
+                                                pulseNonce += 1
+                                                scope.launch { listState.animateScrollToItem(revIdx) }
+                                            } else if (hasOlderMessages) {
+                                                pendingReplyJump = Triple(msg.replyToMessageId, msg.replyToPreview, origIndex)
+                                                onLoadAllMessagesForSearch()
+                                            }
+                                        }
+                                    } else null,
                                     onLongPress = { selectedMessageForTapback = msg },
                                     onReplySwipe = { replyingTo = msg },
                                     onFailedTap = {
@@ -1267,6 +1380,7 @@ fun ChatScreen(
                                 cursorBrush = SolidColor(sendAccent),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .focusRequester(draftFocusRequester)
                                     .testTag("message_input"),
                             )
                         }
@@ -1376,6 +1490,8 @@ fun ChatScreen(
                                             .clickable {
                                                 onReactMessage(target, emoji, selectedSubId)
                                                 selectedMessageForTapback = null
+                                                pulseTargetId = target.id
+                                                pulseNonce += 1
                                             }
                                             .testTag("tapback_$emoji"),
                                         contentAlignment = Alignment.Center,
@@ -1551,7 +1667,7 @@ fun ChatScreen(
                                 context, Manifest.permission.ACCESS_COARSE_LOCATION
                             ) == PackageManager.PERMISSION_GRANTED
                             if (hasFine || hasCoarse) {
-                                fetchAndInsertLocation()
+                                startLocationFlowWithPermission()
                             } else {
                                 locationPermissionLauncher.launch(
                                     arrayOf(
@@ -1887,6 +2003,50 @@ fun ChatScreen(
                     )
                 }
 
+                // Edit & Resend
+                Spacer(Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = colors.searchFieldBg,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            val editBody = failedTarget.body
+                            val editReplyPreview = failedTarget.replyToPreview
+                            val editReplyId = failedTarget.replyToMessageId
+                            draft = editBody
+                            onSaveDraft(editBody)
+                            if (!editReplyPreview.isNullOrBlank()) {
+                                replyingTo = failedTarget.copy(id = editReplyId ?: -1L, body = editReplyPreview)
+                            }
+                            onDeleteMessage(failedTarget)
+                            failedMessageForSheet = null
+                            scope.launch {
+                                delay(120)
+                                try {
+                                    draftFocusRequester.requestFocus()
+                                } catch (_: Exception) {
+                                }
+                            }
+                        }
+                        .testTag("failed_edit_resend_button"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(vertical = 13.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.Edit, contentDescription = null, tint = colors.accentBlue, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = strings.editAndResend,
+                            color = colors.label,
+                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                        )
+                    }
+                }
+
                 // Switch SIM option (dual-SIM phones only)
                 if (otherSim != null) {
                     Spacer(Modifier.height(10.dp))
@@ -1971,6 +2131,70 @@ fun ChatScreen(
             }
         }
     }
+
+    if (showLocationOffDialog) {
+        AlertDialog(
+            onDismissRequest = { showLocationOffDialog = false },
+            containerColor = colors.cardBackground,
+            icon = {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF34C759).copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.LocationOn,
+                        contentDescription = null,
+                        tint = Color(0xFF34C759),
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            },
+            title = {
+                Text(
+                    text = strings.locationOffTitle,
+                    color = colors.label,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
+            text = {
+                Text(
+                    text = strings.locationOffBody,
+                    color = colors.secondaryLabel,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showLocationOffDialog = false
+                        waitingForLocationEnable = true
+                        try {
+                            context.startActivity(
+                                Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        } catch (_: Exception) {
+                            waitingForLocationEnable = false
+                            Toast.makeText(context, strings.locationUnavailable, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    modifier = Modifier.testTag("location_turn_on_button"),
+                ) {
+                    Text(strings.turnOnLocation, color = colors.accentBlue, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showLocationOffDialog = false },
+                    modifier = Modifier.testTag("location_cancel_button"),
+                ) {
+                    Text(strings.cancel, color = colors.secondaryLabel)
+                }
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -1984,15 +2208,40 @@ private fun MessageBubbleRow(
     activeSims: List<SimCardInfo>,
     highlightQuery: String = "",
     isActiveSearchMatch: Boolean = false,
+    highlightPulseNonce: Int = 0,
+    onReplyQuoteClick: (() -> Unit)? = null,
     onLongPress: () -> Unit,
     onReplySwipe: () -> Unit,
     onFailedTap: () -> Unit,
 ) {
     val colors = LocalIosColors.current
     val strings = LocalAppStrings.current
+    val context = LocalContext.current
     val layoutDirection = LocalLayoutDirection.current
     val bubbleShape = remember(message.isOutgoing, showTail) {
         IosBubbleShape(isOutgoing = message.isOutgoing, showTail = showTail)
+    }
+
+    // Telegram-style zoom + soft luminous glow pulse when jumping to a reply or receiving a reaction
+    val pulseScale = remember(message.id) { Animatable(1f) }
+    val pulseGlow = remember(message.id) { Animatable(0f) }
+    LaunchedEffect(highlightPulseNonce) {
+        if (highlightPulseNonce > 0) {
+            launch {
+                pulseScale.snapTo(1f)
+                pulseScale.animateTo(1.055f, tween(130))
+                pulseScale.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow),
+                )
+            }
+            launch {
+                pulseGlow.snapTo(0f)
+                pulseGlow.animateTo(1f, tween(160))
+                delay(240)
+                pulseGlow.animateTo(0f, tween(520))
+            }
+        }
     }
 
     val slideDp = ((if (layoutDirection == LayoutDirection.Rtl) 48f else -48f) * revealFraction).dp
@@ -2006,13 +2255,18 @@ private fun MessageBubbleRow(
             .padding(top = if (message.reactionEmoji != null) 10.dp else 0.dp),
         horizontalAlignment = if (message.isOutgoing) Alignment.End else Alignment.Start,
     ) {
-        // Inline Reply Quote Preview above bubble
+        // Inline Reply Quote Preview above bubble (tappable to jump to original message)
         if (!message.replyToPreview.isNullOrBlank()) {
             val quoteHasRtl = remember(message.replyToPreview) { containsRtlScript(message.replyToPreview) }
             Row(
                 modifier = Modifier
-                    .padding(horizontal = 12.dp, vertical = 2.dp)
-                    .widthIn(max = 220.dp),
+                    .clip(RoundedCornerShape(8.dp))
+                    .let {
+                        if (onReplyQuoteClick != null) it.clickable(onClick = onReplyQuoteClick) else it
+                    }
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .widthIn(max = 220.dp)
+                    .testTag("reply_quote_preview"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
@@ -2020,7 +2274,7 @@ private fun MessageBubbleRow(
                         .width(2.5.dp)
                         .height(18.dp)
                         .clip(CircleShape)
-                        .background(colors.tertiaryLabel),
+                        .background(if (onReplyQuoteClick != null) colors.accentBlue else colors.tertiaryLabel),
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
@@ -2078,7 +2332,12 @@ private fun MessageBubbleRow(
                     }
                 }
                 Box(
-                    modifier = Modifier.widthIn(max = 274.dp),
+                    modifier = Modifier
+                        .widthIn(max = 274.dp)
+                        .graphicsLayer {
+                            scaleX = pulseScale.value
+                            scaleY = pulseScale.value
+                        },
                 ) {
                     val contentAlpha = if (message.sendEffect == SendEffect.GENTLE) 0.92f else 1f
                     val cleanedLines = remember(message.body) {
@@ -2091,7 +2350,12 @@ private fun MessageBubbleRow(
                     val isEmojiOnly = remember(cleanedSingle) {
                         cleanedSingle.length <= 3 && cleanedSingle.any { it.code > 0x2000 }
                     }
+                    val standaloneLocation = remember(cleanedSingle) {
+                        parseStandaloneLocationLink(cleanedSingle)
+                    }
                     val textColor = (if (message.isOutgoing) Color.White else colors.incomingText).copy(alpha = contentAlpha)
+                    val linkColor = if (message.isOutgoing) Color.White else colors.accentBlue
+                    val glowTint = if (message.isOutgoing) Color.White else colors.accentBlue
 
                     Box(
                         modifier = Modifier
@@ -2100,9 +2364,22 @@ private fun MessageBubbleRow(
                                 if (message.isOutgoing) it.background(outgoingBrush)
                                 else it.background(colors.incomingBubble)
                             }
+                            .let {
+                                if (pulseGlow.value > 0.01f) {
+                                    it.border(
+                                        width = 2.dp,
+                                        color = glowTint.copy(alpha = 0.65f * pulseGlow.value),
+                                        shape = bubbleShape,
+                                    )
+                                } else it
+                            }
                             .combinedClickable(
                                 onClick = {
-                                    if (message.status == MessageDeliveryStatus.FAILED) onFailedTap()
+                                    if (message.status == MessageDeliveryStatus.FAILED) {
+                                        onFailedTap()
+                                    } else if (standaloneLocation != null) {
+                                        openExternalUrl(context, standaloneLocation.url)
+                                    }
                                 },
                                 onLongClick = onLongPress,
                                 onDoubleClick = onReplySwipe,
@@ -2123,14 +2400,62 @@ private fun MessageBubbleRow(
                                 style = MaterialTheme.typography.bodyLarge.copy(fontSize = 34.sp, lineHeight = 38.sp),
                                 color = textColor,
                             )
+                        } else if (standaloneLocation != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (message.isOutgoing) Color.White.copy(alpha = 0.22f)
+                                            else Color(0xFF34C759).copy(alpha = 0.16f)
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.LocationOn,
+                                        contentDescription = strings.attachmentLocation,
+                                        tint = if (message.isOutgoing) Color.White else Color(0xFF34C759),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = standaloneLocation.displayUrl,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            textDecoration = TextDecoration.Underline,
+                                            textDirection = TextDirection.Ltr,
+                                        ),
+                                        color = linkColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (!standaloneLocation.coords.isNullOrBlank()) {
+                                        Text(
+                                            text = standaloneLocation.coords,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                textDirection = TextDirection.Ltr,
+                                            ),
+                                            color = textColor.copy(alpha = 0.78f),
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
                         } else {
                             // Single Text with per-line ParagraphStyle ensures every line shares one exact layout edge
-                            // while isolating URLs, USSD codes (*9*4#), dates and times so they never flip in Persian text.
-                            val annotated = remember(message.body, highlightQuery, isActiveSearchMatch) {
+                            // while isolating & linking URLs so they open cleanly and never flip in Persian text.
+                            val annotated = remember(message.body, highlightQuery, isActiveSearchMatch, linkColor) {
                                 buildFormattedBubbleText(
                                     rawBody = message.body,
                                     highlightQuery = highlightQuery,
                                     isActiveMatch = isActiveSearchMatch,
+                                    linkColor = linkColor,
+                                    onOpenUrl = { url -> openExternalUrl(context, url) },
                                 )
                             }
                             Text(
@@ -2142,21 +2467,28 @@ private fun MessageBubbleRow(
                                 color = textColor,
                             )
                         }
+                        if (pulseGlow.value > 0.01f) {
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .background(glowTint.copy(alpha = 0.20f * pulseGlow.value)),
+                            )
+                        }
                     }
 
-                // Corner Tapback Badge
-                message.reactionEmoji?.let { emoji ->
-                    TapbackBadge(
-                        emoji = emoji,
-                        isOutgoing = message.isOutgoing,
-                        modifier = Modifier
-                            .align(if (message.isOutgoing) Alignment.TopStart else Alignment.TopEnd)
-                            .offset(
-                                x = if (message.isOutgoing) (-8).dp else 8.dp,
-                                y = (-12).dp,
-                            ),
-                    )
-                }
+                    // Corner Tapback Badge
+                    message.reactionEmoji?.let { emoji ->
+                        TapbackBadge(
+                            emoji = emoji,
+                            isOutgoing = message.isOutgoing,
+                            modifier = Modifier
+                                .align(if (message.isOutgoing) Alignment.TopStart else Alignment.TopEnd)
+                                .offset(
+                                    x = if (message.isOutgoing) (-8).dp else 8.dp,
+                                    y = (-12).dp,
+                                ),
+                        )
+                    }
                 }
             }
         }
@@ -2289,6 +2621,43 @@ private fun containsRtlScript(text: String): Boolean =
 
 private val INVISIBLE_BIDI_REGEX = Regex("""[\u200B\u200E\u200F\u202A-\u202E\u2066-\u2069]""")
 private val INLINE_LTR_TOKEN_REGEX = Regex("""(https?://\S+|geo:\S+|\*[0-9*]+#|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}:\d{2}(?::\d{2})?\b)""")
+private val CLICKABLE_URL_REGEX = Regex("""(https?://[^\s\u2066-\u2069]+|geo:[^\s\u2066-\u2069]+)""")
+private val STANDALONE_LOCATION_REGEX = Regex("""^📍?\s*(https?://maps\.google\.com/\?q=([-\d.]+,[-\d.]+)|https?://maps\.app\.goo\.gl/\S+|geo:([-\d.]+,[-\d.]+).*)$""", RegexOption.IGNORE_CASE)
+
+private data class ParsedLocationMessage(
+    val url: String,
+    val displayUrl: String,
+    val coords: String?,
+)
+
+private fun parseStandaloneLocationLink(cleaned: String): ParsedLocationMessage? {
+    val m = STANDALONE_LOCATION_REGEX.matchEntire(cleaned.trim()) ?: return null
+    val url = m.groupValues[1].trim()
+    val coords = m.groupValues[2].ifBlank { m.groupValues[3] }.takeIf { it.isNotBlank() }?.replace(",", ", ")
+    val display = if (url.startsWith("geo:", ignoreCase = true)) "Open Map" else "maps.google.com"
+    return ParsedLocationMessage(url = url, displayUrl = display, coords = coords)
+}
+
+private fun openExternalUrl(context: Context, rawUrl: String) {
+    try {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(rawUrl)).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    } catch (_: Exception) {
+    }
+}
+
+private fun isLocationProviderEnabled(context: Context): Boolean {
+    return try {
+        val lm = context.getSystemService(LocationManager::class.java) ?: return false
+        lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+            lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+    } catch (_: Exception) {
+        false
+    }
+}
 
 private fun cleanLineForDisplay(raw: String): String = raw
     .replace("\r", "")
@@ -2304,6 +2673,8 @@ private fun buildFormattedBubbleText(
     rawBody: String,
     highlightQuery: String = "",
     isActiveMatch: Boolean = false,
+    linkColor: Color? = null,
+    onOpenUrl: ((String) -> Unit)? = null,
 ) = buildAnnotatedString {
     val cleanedLines = rawBody.split('\n').map(::cleanLineForDisplay)
     val hasAnyRtl = containsRtlScript(cleanedLines.joinToString("\n"))
@@ -2327,6 +2698,31 @@ private fun buildFormattedBubbleText(
             )
         ) {
             append(textToAppend)
+        }
+        if (linkColor != null && displayLine.isNotEmpty()) {
+            CLICKABLE_URL_REGEX.findAll(textToAppend).forEach { match ->
+                val rawUrl = match.value.trimEnd('.', ',', ';', ')', ']', '»', '”', '"')
+                if (rawUrl.isNotBlank()) {
+                    val endIdx = paraStart + match.range.first + rawUrl.length
+                    addLink(
+                        url = LinkAnnotation.Url(
+                            url = rawUrl,
+                            styles = TextLinkStyles(
+                                style = SpanStyle(
+                                    color = linkColor,
+                                    textDecoration = TextDecoration.Underline,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                            ),
+                            linkInteractionListener = if (onOpenUrl != null) {
+                                { _ -> onOpenUrl(rawUrl) }
+                            } else null,
+                        ),
+                        start = paraStart + match.range.first,
+                        end = endIdx.coerceAtMost(length),
+                    )
+                }
+            }
         }
         if (highlightQuery.isNotBlank() && displayLine.isNotEmpty()) {
             val ranges = findNormalizedMatchRanges(textToAppend, highlightQuery)

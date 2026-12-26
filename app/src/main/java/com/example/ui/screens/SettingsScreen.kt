@@ -582,11 +582,33 @@ fun SettingsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                try {
-                                    context.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/Espierz"))
-                                    )
+                                val tgIntent = Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse("tg://resolve?domain=Espierz"),
+                                ).apply {
+                                    addCategory(Intent.CATEGORY_BROWSABLE)
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                val opened = try {
+                                    if (tgIntent.resolveActivity(context.packageManager) != null) {
+                                        context.startActivity(tgIntent)
+                                        true
+                                    } else false
                                 } catch (_: Exception) {
+                                    false
+                                }
+                                if (!opened) {
+                                    try {
+                                        val webIntent = Intent(
+                                            Intent.ACTION_VIEW,
+                                            Uri.parse("https://t.me/Espierz"),
+                                        ).apply {
+                                            addCategory(Intent.CATEGORY_BROWSABLE)
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        context.startActivity(webIntent)
+                                    } catch (_: Exception) {
+                                    }
                                 }
                             }
                             .padding(horizontal = 16.dp, vertical = 13.dp)

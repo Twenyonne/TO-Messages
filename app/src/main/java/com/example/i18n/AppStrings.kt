@@ -159,6 +159,10 @@ data class AppStrings(
     val locationUnavailable: String,
     val sendNow: String,
     val loadOlderMessages: String,
+    val editAndResend: String,
+    val locationOffTitle: String,
+    val locationOffBody: String,
+    val turnOnLocation: String,
 )
 
 val EnglishStrings = AppStrings(
@@ -324,6 +328,10 @@ val EnglishStrings = AppStrings(
     locationUnavailable = "Couldn't get current location. Turn on GPS and try again.",
     sendNow = "Send now",
     loadOlderMessages = "Load older messages",
+    editAndResend = "Edit & Resend",
+    locationOffTitle = "Location is Turned Off",
+    locationOffBody = "Turn on device Location to share your current position. Once enabled, return here and it will be added automatically.",
+    turnOnLocation = "Turn On",
 )
 
 val PersianStrings = AppStrings(
@@ -489,4 +497,8 @@ val PersianStrings = AppStrings(
     locationUnavailable = "موقعیت مکانی دریافت نشد. GPS را روشن کنید و دوباره تلاش کنید.",
     sendNow = "ارسال الان",
     loadOlderMessages = "بارگذاری پیام‌های قدیمی‌تر",
+    editAndResend = "ویرایش و ارسال مجدد",
+    locationOffTitle = "موقعیت مکانی خاموش است",
+    locationOffBody = "برای ارسال لوکیشن، موقعیت مکانی گوشی را روشن کنید. پس از روشن کردن و برگشت به اپ، به‌صورت خودکار ادامه پیدا می‌کند.",
+    turnOnLocation = "روشن کردن",
 )

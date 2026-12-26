@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -363,8 +364,22 @@ fun TapbackBadge(
 ) {
     val colors = LocalIosColors.current
     val bgColor = if (isOutgoing) colors.cardBackground else colors.accentBlue
+    val popScale = androidx.compose.runtime.remember(emoji) { androidx.compose.animation.core.Animatable(0.45f) }
+    androidx.compose.runtime.LaunchedEffect(emoji) {
+        popScale.animateTo(
+            targetValue = 1f,
+            animationSpec = androidx.compose.animation.core.spring(
+                dampingRatio = 0.50f,
+                stiffness = androidx.compose.animation.core.Spring.StiffnessMedium,
+            ),
+        )
+    }
     Box(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = popScale.value
+                scaleY = popScale.value
+            }
             .shadow(elevation = 2.dp, shape = CircleShape)
             .clip(CircleShape)
             .background(bgColor)

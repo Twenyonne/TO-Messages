@@ -256,7 +256,13 @@ class MessagesViewModel(
             _isMessagesLoaded.value = true
             emptyList()
         } else {
-            val (list, hasMore) = smsRepo.loadMessagesForThreadPaged(threadId, pageLimit)
+            var (list, hasMore) = smsRepo.loadMessagesForThreadPaged(threadId, pageLimit)
+            // If an SMS reaction references a message older than the loaded page, expand once so it attaches cleanly
+            if (hasMore && pageLimit < FULL_HISTORY_LIMIT && com.example.sms.SmsSmartFormat.hasUnmatchedReaction(list)) {
+                val expanded = smsRepo.loadMessagesForThreadPaged(threadId, FULL_HISTORY_LIMIT)
+                list = expanded.first
+                hasMore = expanded.second
+            }
             _hasOlderMessages.value = hasMore
             _isMessagesLoaded.value = true
             list
@@ -275,6 +281,9 @@ class MessagesViewModel(
         activeMetaMessages,
     ) { rawList, metaList ->
         val metaMap = metaList.associateBy { it.messageId }
+        val localReactionIds = metaList
+            .filter { !it.reactionEmoji.isNullOrBlank() }
+            .mapTo(HashSet()) { it.messageId }
         val mapped = rawList.map { raw ->
             val meta = metaMap[raw.id]
             SmsMessageItem(
@@ -293,7 +302,7 @@ class MessagesViewModel(
                 errorCode = raw.errorCode,
             )
         }
-        com.example.sms.SmsSmartFormat.processThreadMessages(mapped)
+        com.example.sms.SmsSmartFormat.processThreadMessagesWithMeta(mapped, localReactionIds).messages
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -621,9 +630,10 @@ class MessagesViewModel(
         hapticManager.tapSend()
         val prefs = preferences.value
         val isAdding = currentReaction != emoji
+        val nextReaction = if (isAdding) emoji else null
         val isSenderIdOnly = address.any { it.isLetter() }
         viewModelScope.launch {
-            smsRepo.setMessageReaction(messageId, threadId, emoji)
+            smsRepo.setMessageReaction(messageId, threadId, nextReaction)
             if (isAdding && prefs.sendReactionsAsSms && address.isNotBlank() && targetBody.isNotBlank() && !isSenderIdOnly) {
                 val reactionText = com.example.sms.SmsSmartFormat.formatReactionSms(
                     emoji = emoji,

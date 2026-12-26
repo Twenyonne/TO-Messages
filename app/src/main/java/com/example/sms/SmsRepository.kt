@@ -902,8 +902,8 @@ class SmsRepository(
 
     suspend fun setMessageReaction(messageId: Long, threadId: Long, emoji: String?) = withContext(Dispatchers.IO) {
         val current = metaDao.getMessageMeta(messageId) ?: MessageMetaEntity(messageId = messageId, threadId = threadId)
-        val nextEmoji = if (current.reactionEmoji == emoji) null else emoji
-        metaDao.upsertMessageMeta(current.copy(reactionEmoji = nextEmoji))
+        val stored = emoji ?: SmsSmartFormat.REMOVED_REACTION_SENTINEL
+        metaDao.upsertMessageMeta(current.copy(reactionEmoji = stored))
     }
 
     suspend fun isThreadMuted(threadId: Long): Boolean = withContext(Dispatchers.IO) {
