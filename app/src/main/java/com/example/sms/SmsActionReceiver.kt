@@ -25,6 +25,8 @@ class SmsActionReceiver : BroadcastReceiver() {
         val errExtra = intent.getIntExtra("errorCode", 0)
         val threadId = intent.getLongExtra(SmsNotificationHelper.EXTRA_THREAD_ID, -1L)
         val address = intent.getStringExtra(SmsNotificationHelper.EXTRA_ADDRESS).orEmpty()
+        val extraSenderName = intent.getStringExtra(SmsNotificationHelper.EXTRA_SENDER_NAME).orEmpty()
+        val extraSimLabel = intent.getStringExtra(SmsNotificationHelper.EXTRA_SIM_LABEL)
         val scheduledId = intent.getLongExtra(EXTRA_SCHEDULED_ID, -1L)
         val replyText = if (action == ACTION_DIRECT_REPLY) {
             RemoteInput.getResultsFromIntent(intent)
@@ -82,18 +84,35 @@ class SmsActionReceiver : BroadcastReceiver() {
                     }
 
                     ACTION_DIRECT_REPLY -> {
+                        val prefs = app.container.preferencesManager.preferences.value
                         if (address.isNotBlank() && replyText.isNotBlank()) {
                             repo.sendSms(
                                 address = address,
                                 body = replyText,
                                 subId = subId,
-                                requestDeliveryReport = app.container.preferencesManager.preferences.value.deliveryReportsEnabled,
+                                requestDeliveryReport = prefs.deliveryReportsEnabled,
                             )
                             app.container.soundManager.playSendSound()
                         }
                         if (threadId >= 0L) {
                             repo.markThreadRead(threadId, true)
-                            SmsNotificationHelper.cancelNotification(context, threadId)
+                            if (replyText.isNotBlank()) {
+                                val resolvedName = extraSenderName.ifBlank {
+                                    repo.resolveContact(address)?.name?.takeIf { it.isNotBlank() } ?: address
+                                }
+                                SmsNotificationHelper.appendDirectReplyToNotification(
+                                    context = context.applicationContext,
+                                    threadId = threadId,
+                                    address = address,
+                                    senderName = resolvedName,
+                                    replyText = replyText,
+                                    subId = subId,
+                                    simLabel = extraSimLabel,
+                                    prefs = prefs,
+                                )
+                            } else {
+                                SmsNotificationHelper.cancelNotification(context, threadId)
+                            }
                         }
                     }
 

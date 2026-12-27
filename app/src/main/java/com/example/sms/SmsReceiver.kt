@@ -20,20 +20,27 @@ class SmsReceiver : BroadcastReceiver() {
         val app = context.applicationContext as TOMessagesApp
         val repo = app.container.smsRepository
         val soundManager = app.container.soundManager
-        val subId = intent.getIntExtra(
-            android.telephony.SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX,
-            intent.getIntExtra("subscription", -1),
-        )
+        val subId = extractIncomingSubId(intent, repo)
 
         val grouped = messages.groupBy { it.originatingAddress.orEmpty() }
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
+                val prefs = app.container.preferencesManager.preferences.value
+                val activeSims = repo.getActiveSims()
+                val simPrefix = if (prefs.language == com.example.ui.theme.AppLanguage.PERSIAN) "سیم" else "SIM"
+                val simLabel = if (activeSims.size >= 2 && subId >= 0) {
+                    activeSims.firstOrNull { it.subscriptionId == subId }?.preferredDisplayLabel(simPrefix)
+                } else null
+
                 for ((address, parts) in grouped) {
                     val body = parts.joinToString(separator = "") { it.messageBody.orEmpty() }
                     val timestamp = parts.firstOrNull()?.timestampMillis ?: System.currentTimeMillis()
                     if (address.isBlank() || body.isBlank()) continue
 
                     val threadId = repo.insertIncomingSms(address, body, timestamp, subId)
+                    if (subId >= 0) {
+                        repo.setPreferredSim(threadId, address, subId)
+                    }
                     val isMuted = repo.isThreadMuted(threadId)
                     val contact = repo.resolveContact(address)
                     val displayName = contact?.name?.takeIf { it.isNotBlank() } ?: address
@@ -49,7 +56,9 @@ class SmsReceiver : BroadcastReceiver() {
                                 address = address,
                                 senderName = displayName,
                                 body = body,
-                                prefs = app.container.preferencesManager.preferences.value,
+                                subId = subId,
+                                simLabel = simLabel,
+                                prefs = prefs,
                             )
                         }
                     }
@@ -58,5 +67,25 @@ class SmsReceiver : BroadcastReceiver() {
                 pendingResult.finish()
             }
         }
+    }
+
+    private fun extractIncomingSubId(intent: Intent, repo: SmsRepository): Int {
+        val candidates = listOf(
+            android.telephony.SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX,
+            "subscription",
+            "sub_id",
+        )
+        for (key in candidates) {
+            val value = intent.getIntExtra(key, -1)
+            if (value >= 0) return value
+        }
+        val slotKeys = listOf("slot", "sim_id", "phone")
+        for (key in slotKeys) {
+            val slot = intent.getIntExtra(key, -1)
+            if (slot >= 0) {
+                repo.getActiveSims().firstOrNull { it.slotIndex == slot }?.let { return it.subscriptionId }
+            }
+        }
+        return -1
     }
 }

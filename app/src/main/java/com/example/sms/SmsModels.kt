@@ -52,7 +52,22 @@ data class SimCardInfo(
     val slotIndex: Int,
     val displayName: String,
     val carrierName: String,
-)
+) {
+    fun preferredDisplayLabel(simPrefix: String = "SIM"): String {
+        val disp = displayName.trim()
+        val carr = carrierName.trim()
+        val isGenericDefault = disp.equals("SIM ${slotIndex + 1}", ignoreCase = true) ||
+            disp.equals("SIM${slotIndex + 1}", ignoreCase = true) ||
+            disp.equals("Card ${slotIndex + 1}", ignoreCase = true) ||
+            disp.equals("$simPrefix ${slotIndex + 1}", ignoreCase = true)
+        return when {
+            disp.isNotBlank() && !isGenericDefault -> disp
+            carr.isNotBlank() -> carr
+            disp.isNotBlank() -> disp
+            else -> "$simPrefix ${slotIndex + 1}"
+        }
+    }
+}
 
 @Immutable
 data class ConversationItem(

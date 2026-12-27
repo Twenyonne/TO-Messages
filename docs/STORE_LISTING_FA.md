@@ -7,7 +7,7 @@
 ## ۱. مشخصات فایل و بیلد
 - **نام بسته (`applicationId`):** `com.aistudio.tomessages.rkvxnq` *(بدون تغییر حفظ شود)*
 - **نام فایل خروجی از GitHub Releases:**
-  - `TO-Messages-Bazaar-Myket-v1.8.0.apk` (یا `TO-Messages-Bazaar-Myket-v1.8.0.aab`)
+  - `TO-Messages-Bazaar-Myket-v1.9.0.apk` (یا `TO-Messages-Bazaar-Myket-v1.9.0.aab`)
   - ویژگی‌های اختصاصی این بیلد:
     - گزینه‌ی «بررسی آپدیت از گیت‌هاب» کاملاً غیرفعال شده است.
     - دسترسی `INTERNET` به‌طور کامل از مانیفست حذف شده است (اپ ۱۰۰٪ آفلاین است).

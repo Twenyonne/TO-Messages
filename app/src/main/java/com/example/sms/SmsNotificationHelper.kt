@@ -38,7 +38,11 @@ object SmsNotificationHelper {
 
     const val EXTRA_THREAD_ID = "extra_thread_id"
     const val EXTRA_ADDRESS = "extra_address"
+    const val EXTRA_SENDER_NAME = "extra_sender_name"
+    const val EXTRA_SIM_LABEL = "extra_sim_label"
     const val KEY_TEXT_REPLY = "key_text_reply"
+    private const val SELF_PERSON_KEY = "local_self"
+    private const val MAX_STACKED_MESSAGES = 10
 
     private val notificationAudioAttributes: AudioAttributes by lazy {
         AudioAttributes.Builder()
@@ -172,7 +176,56 @@ object SmsNotificationHelper {
         address: String,
         senderName: String,
         body: String,
+        subId: Int = -1,
+        simLabel: String? = null,
         prefs: AppPreferences = PreferencesManager(context).preferences.value,
+    ) {
+        postConversationNotification(
+            context = context,
+            threadId = threadId,
+            address = address,
+            senderName = senderName,
+            newText = body,
+            isOutgoingSelfMessage = false,
+            subId = subId,
+            simLabel = simLabel,
+            prefs = prefs,
+        )
+    }
+
+    fun appendDirectReplyToNotification(
+        context: Context,
+        threadId: Long,
+        address: String,
+        senderName: String,
+        replyText: String,
+        subId: Int = -1,
+        simLabel: String? = null,
+        prefs: AppPreferences = PreferencesManager(context).preferences.value,
+    ) {
+        postConversationNotification(
+            context = context,
+            threadId = threadId,
+            address = address,
+            senderName = senderName,
+            newText = replyText,
+            isOutgoingSelfMessage = true,
+            subId = subId,
+            simLabel = simLabel,
+            prefs = prefs,
+        )
+    }
+
+    private fun postConversationNotification(
+        context: Context,
+        threadId: Long,
+        address: String,
+        senderName: String,
+        newText: String,
+        isOutgoingSelfMessage: Boolean,
+        subId: Int,
+        simLabel: String?,
+        prefs: AppPreferences,
     ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -181,6 +234,39 @@ object SmsNotificationHelper {
         }
 
         val (channelId, soundUri) = ensureChannel(context, prefs)
+        val isPersian = prefs.language == com.example.ui.theme.AppLanguage.PERSIAN
+        val displayTitle = senderName.ifBlank { address }
+
+        val mePerson = Person.Builder()
+            .setKey(SELF_PERSON_KEY)
+            .setName(if (isPersian) "شما" else "You")
+            .build()
+
+        val senderPerson = Person.Builder()
+            .setKey("thread_$threadId")
+            .setName(displayTitle)
+            .build()
+
+        val previousMessages = extractExistingMessages(context, threadId.toInt())
+        val style = NotificationCompat.MessagingStyle(mePerson)
+        val retainedOld = previousMessages.takeLast(MAX_STACKED_MESSAGES - 1)
+        for (oldMsg in retainedOld) {
+            val existingPerson = oldMsg.person
+            val existingName = existingPerson?.name?.toString()
+            val resolvedPerson = when {
+                existingPerson == null -> mePerson
+                existingPerson.key == SELF_PERSON_KEY -> mePerson
+                displayTitle != "شما" && displayTitle != "You" &&
+                    (existingName == "شما" || existingName == "You") -> mePerson
+                else -> senderPerson
+            }
+            style.addMessage(oldMsg.text, oldMsg.timestamp, resolvedPerson)
+        }
+        style.addMessage(
+            newText,
+            System.currentTimeMillis(),
+            if (isOutgoingSelfMessage) mePerson else senderPerson,
+        )
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -205,14 +291,25 @@ object SmsNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
+        val replyHintLabel = if (isPersian) "پیام متنی..." else context.getString(R.string.reply_hint)
+        val replyButtonLabel = if (isPersian) "پاسخ" else context.getString(R.string.action_reply)
+        val markReadButtonLabel = if (isPersian) "خوانده شد" else context.getString(R.string.action_mark_read)
+
         val remoteInput = RemoteInput.Builder(KEY_TEXT_REPLY)
-            .setLabel(context.getString(R.string.reply_hint))
+            .setLabel(replyHintLabel)
             .build()
 
         val replyIntent = Intent(context, SmsActionReceiver::class.java).apply {
             action = SmsActionReceiver.ACTION_DIRECT_REPLY
             putExtra(EXTRA_THREAD_ID, threadId)
             putExtra(EXTRA_ADDRESS, address)
+            putExtra(EXTRA_SENDER_NAME, displayTitle)
+            if (subId >= 0) {
+                putExtra(SmsActionReceiver.EXTRA_SUB_ID, subId)
+            }
+            if (!simLabel.isNullOrBlank()) {
+                putExtra(EXTRA_SIM_LABEL, simLabel)
+            }
         }
         val replyFlags = PendingIntent.FLAG_UPDATE_CURRENT or
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
@@ -225,40 +322,41 @@ object SmsNotificationHelper {
 
         val replyAction = NotificationCompat.Action.Builder(
             R.drawable.ic_stat_message,
-            context.getString(R.string.action_reply),
+            replyButtonLabel,
             replyPending,
         ).addRemoteInput(remoteInput).build()
 
         val markReadAction = NotificationCompat.Action.Builder(
             0,
-            context.getString(R.string.action_mark_read),
+            markReadButtonLabel,
             markReadPending,
         ).build()
 
-        val senderPerson = Person.Builder()
-            .setName(senderName.ifBlank { address })
-            .build()
-
-        val style = NotificationCompat.MessagingStyle(senderPerson)
-            .addMessage(body, System.currentTimeMillis(), senderPerson)
+        val totalVisibleCount = retainedOld.size + 1
 
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_stat_message)
             .setColor(0xFF14A892.toInt())
-            .setContentTitle(senderName.ifBlank { address })
-            .setContentText(body)
+            .setContentTitle(displayTitle)
+            .setContentText(newText)
             .setStyle(style)
+            .setNumber(totalVisibleCount)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
-            .setOnlyAlertOnce(false)
+            .setOnlyAlertOnce(isOutgoingSelfMessage)
+            .setSilent(isOutgoingSelfMessage)
             .setContentIntent(contentPending)
             .addAction(replyAction)
             .addAction(markReadAction)
 
+        if (!simLabel.isNullOrBlank()) {
+            builder.setSubText(simLabel)
+        }
+
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            if (soundUri != null) {
+            if (!isOutgoingSelfMessage && soundUri != null) {
                 builder.setSound(soundUri)
             } else {
                 builder.setSilent(true)
@@ -268,6 +366,20 @@ object SmsNotificationHelper {
         try {
             NotificationManagerCompat.from(context).notify(threadId.toInt(), builder.build())
         } catch (_: SecurityException) {
+        }
+    }
+
+    private fun extractExistingMessages(
+        context: Context,
+        notificationId: Int,
+    ): List<NotificationCompat.MessagingStyle.Message> {
+        return try {
+            val nm = context.getSystemService(NotificationManager::class.java) ?: return emptyList()
+            val active = nm.activeNotifications.firstOrNull { it.id == notificationId } ?: return emptyList()
+            val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(active.notification)
+            style?.messages.orEmpty()
+        } catch (_: Exception) {
+            emptyList()
         }
     }
 

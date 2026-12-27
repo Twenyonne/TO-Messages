@@ -540,19 +540,27 @@ fun ChatScreen(
             }
         }
     }
-    var selectedSubId by remember(preferredSubId, defaultSmsSubId, activeSims) {
+    val latestIncomingSubId = remember(messages, activeSims) {
+        messages.lastOrNull { msg ->
+            !msg.isOutgoing && msg.subId >= 0 && activeSims.any { it.subscriptionId == msg.subId }
+        }?.subId ?: -1
+    }
+    var selectedSubId by remember(preferredSubId, latestIncomingSubId, defaultSmsSubId, activeSims) {
         mutableStateOf(
             when {
                 preferredSubId >= 0 && activeSims.any { it.subscriptionId == preferredSubId } -> preferredSubId
+                latestIncomingSubId >= 0 -> latestIncomingSubId
                 defaultSmsSubId >= 0 && activeSims.any { it.subscriptionId == defaultSmsSubId } -> defaultSmsSubId
                 else -> activeSims.firstOrNull()?.subscriptionId ?: -1
             }
         )
     }
 
-    // Swipe-to-reveal timestamp offset
+    // Swipe-to-reveal timestamp (+ SIM card name on dual-SIM) offset
     val timestampRevealPx = remember { Animatable(0f) }
-    val maxRevealPx = with(density) { 58.dp.toPx() }
+    val hasDualSim = activeSims.size >= 2
+    val maxRevealPx = with(density) { (if (hasDualSim) 78.dp else 58.dp).toPx() }
+    val currentMaxRevealPx by rememberUpdatedState(maxRevealPx)
 
     val effectiveBubbleStyle = remember(threadBubbleOverride, globalBubbleStyle) {
         BubbleStyle.fromKey(threadBubbleOverride ?: globalBubbleStyle.key)
@@ -698,7 +706,7 @@ fun ChatScreen(
                                     }
                                     1 -> {
                                         val revealDelta = -backDelta
-                                        val next = (timestampRevealPx.value + revealDelta).coerceIn(0f, maxRevealPx)
+                                        val next = (timestampRevealPx.value + revealDelta).coerceIn(0f, currentMaxRevealPx)
                                         scope.launch { timestampRevealPx.snapTo(next) }
                                     }
                                 }
@@ -1393,16 +1401,8 @@ fun ChatScreen(
                     ) {
                         activeSims.forEach { sim ->
                             val isSelected = selectedSubId == sim.subscriptionId
-                            val cleanSimLabel = remember(sim) {
-                                val disp = sim.displayName.trim()
-                                val carr = sim.carrierName.trim()
-                                when {
-                                    disp.isNotBlank() && carr.isNotBlank() && disp.contains(carr, ignoreCase = true) -> carr
-                                    disp.isNotBlank() && carr.isNotBlank() && carr.contains(disp, ignoreCase = true) -> carr
-                                    carr.isNotBlank() -> carr
-                                    disp.isNotBlank() -> disp
-                                    else -> "${strings.simPrefix} ${sim.slotIndex + 1}"
-                                }
+                            val cleanSimLabel = remember(sim, strings.simPrefix) {
+                                sim.preferredDisplayLabel(strings.simPrefix)
                             }
                             Row(
                                 modifier = Modifier
@@ -2375,7 +2375,7 @@ fun ChatScreen(
                             Icon(Icons.Rounded.SimCard, contentDescription = null, tint = colors.accentGreen, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "${strings.sendWithOtherSim} ${otherSim.displayName}",
+                                text = "${strings.sendWithOtherSim} ${otherSim.preferredDisplayLabel(strings.simPrefix)}",
                                 color = colors.label,
                                 style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
                             )
@@ -2553,7 +2553,8 @@ private fun MessageBubbleRow(
         }
     }
 
-    val slideDp = ((if (layoutDirection == LayoutDirection.Rtl) 48f else -48f) * revealFraction).dp
+    val slideWidth = if (activeSims.size >= 2) 68f else 48f
+    val slideDp = ((if (layoutDirection == LayoutDirection.Rtl) slideWidth else -slideWidth) * revealFraction).dp
     // Match constant tailWidthDp reservation in IosBubbleShape so consecutive bubble text never shifts sideways
     val tailPadStart = if (!message.isOutgoing) 18.dp else 13.dp
     val tailPadEnd = if (message.isOutgoing) 18.dp else 13.dp
@@ -2604,16 +2605,48 @@ private fun MessageBubbleRow(
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = if (message.isOutgoing) Alignment.CenterEnd else Alignment.CenterStart,
         ) {
-            // Revealed timestamp tucked on the trailing edge
+            // Revealed timestamp (+ SIM card name on dual-SIM) tucked on the trailing edge
             if (revealFraction > 0.05f) {
-                Text(
-                    text = formatShortTime(message.timestamp),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.secondaryLabel.copy(alpha = revealFraction),
+                val messageSim = remember(message.subId, activeSims) {
+                    if (activeSims.size >= 2 && message.subId >= 0) {
+                        activeSims.firstOrNull { it.subscriptionId == message.subId }
+                    } else null
+                }
+                Column(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
+                        .widthIn(max = 64.dp)
                         .padding(end = 4.dp),
-                )
+                    horizontalAlignment = Alignment.End,
+                ) {
+                    Text(
+                        text = formatShortTime(message.timestamp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.secondaryLabel.copy(alpha = revealFraction),
+                        maxLines = 1,
+                    )
+                    if (messageSim != null) {
+                        val simAccent = if (messageSim.slotIndex == 0) colors.accentBlue else colors.accentGreen
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SimCard,
+                                contentDescription = null,
+                                tint = simAccent.copy(alpha = 0.85f * revealFraction),
+                                modifier = Modifier.size(9.dp),
+                            )
+                            Text(
+                                text = messageSim.preferredDisplayLabel(strings.simPrefix),
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                color = colors.secondaryLabel.copy(alpha = 0.88f * revealFraction),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
             }
 
             Row(
@@ -2848,7 +2881,7 @@ private fun MessageBubbleRow(
             )
         } else if (isLastOutgoing) {
             val simSuffix = if (activeSims.size >= 2 && message.subId >= 0) {
-                activeSims.firstOrNull { it.subscriptionId == message.subId }?.let { " · ${strings.simPrefix} ${it.slotIndex + 1}" }.orEmpty()
+                activeSims.firstOrNull { it.subscriptionId == message.subId }?.let { " · ${it.preferredDisplayLabel(strings.simPrefix)}" }.orEmpty()
             } else ""
             val statusLabel = when (message.status) {
                 MessageDeliveryStatus.SENDING -> strings.sending

@@ -40,4 +40,31 @@ class ExampleUnitTest {
     assertNull(processed.messages.first().reactionEmoji)
     assertNull(processed.latestReactionTargetId)
   }
+
+  @Test
+  fun simCardPreferredDisplayLabel_prioritizesCustomNameOverCarrier() {
+    val renamed = com.example.sms.SimCardInfo(
+      subscriptionId = 1,
+      slotIndex = 0,
+      displayName = "شخصی",
+      carrierName = "IR-MCI",
+    )
+    assertEquals("شخصی", renamed.preferredDisplayLabel("سیم"))
+
+    val genericFallback = com.example.sms.SimCardInfo(
+      subscriptionId = 2,
+      slotIndex = 1,
+      displayName = "SIM 2",
+      carrierName = "MTN Irancell",
+    )
+    assertEquals("MTN Irancell", genericFallback.preferredDisplayLabel("سیم"))
+
+    val noCarrier = com.example.sms.SimCardInfo(
+      subscriptionId = 3,
+      slotIndex = 0,
+      displayName = "",
+      carrierName = "",
+    )
+    assertEquals("سیم 1", noCarrier.preferredDisplayLabel("سیم"))
+  }
 }

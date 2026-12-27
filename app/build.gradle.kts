@@ -19,8 +19,8 @@ android {
     applicationId = "com.aistudio.tomessages.rkvxnq"
     minSdk = 24
     targetSdk = 37
-    versionCode = 5
-    versionName = "1.8.0"
+    versionCode = 6
+    versionName = "1.9.0"
     buildConfigField("boolean", "ENABLE_GITHUB_UPDATER", enableGitHubUpdater.toString())
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
