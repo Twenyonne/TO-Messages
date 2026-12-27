@@ -14,6 +14,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 class AppContainer(app: Application) {
+    val appContext = app.applicationContext
     val preferencesManager = PreferencesManager(app)
     val database = AppDatabase.getInstance(app)
     val smsRepository = SmsRepository(app, database.messagesMetaDao())
@@ -28,9 +29,12 @@ class TOMessagesApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
-        SmsNotificationHelper.ensureChannel(this)
-        // Re-arm any pending scheduled SMS alarms asynchronously without slowing cold startup
+        // Re-arm scheduled SMS alarms & warm notification channel asynchronously without slowing cold startup
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                SmsNotificationHelper.ensureChannel(this@TOMessagesApp, container.preferencesManager.preferences.value)
+            } catch (_: Exception) {
+            }
             try {
                 container.database.messagesMetaDao().getAllScheduled().forEach { item ->
                     SmsScheduler.schedule(this@TOMessagesApp, item)

@@ -40,6 +40,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
@@ -177,6 +178,8 @@ class MainActivity : ComponentActivity() {
                 var skipNextTransition by remember { mutableStateOf(false) }
                 var latestWidthPx by remember { mutableFloatStateOf(1f) }
                 var lastVelocitySign by remember { mutableFloatStateOf(0f) }
+                var inboxScrollIndex by rememberSaveable { mutableIntStateOf(0) }
+                var inboxScrollOffset by rememberSaveable { mutableIntStateOf(0) }
 
                 LaunchedEffect(screenStack) {
                     dragOffsetPx.snapTo(0f)
@@ -265,6 +268,14 @@ class MainActivity : ComponentActivity() {
                                         highlightQuery = searchQuery.trim(),
                                         context = context,
                                     )
+                                },
+                                initialScrollIndex = inboxScrollIndex,
+                                initialScrollOffset = inboxScrollOffset,
+                                onScrollPositionChanged = { idx, off ->
+                                    if (screen is AppScreen.Conversations) {
+                                        inboxScrollIndex = idx
+                                        inboxScrollOffset = off
+                                    }
                                 },
                             )
                         }

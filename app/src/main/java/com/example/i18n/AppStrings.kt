@@ -167,6 +167,9 @@ data class AppStrings(
     val moreReactions: String,
     val myBubbleColor: String,
     val incomingBubbleColor: String,
+    val privacyPolicy: String,
+    val privacyPolicyBody: String,
+    val supportEmailLabel: String,
 )
 
 val EnglishStrings = AppStrings(
@@ -340,6 +343,14 @@ val EnglishStrings = AppStrings(
     moreReactions = "More reactions",
     myBubbleColor = "My Bubble Color",
     incomingBubbleColor = "Incoming Bubble Color",
+    privacyPolicy = "Privacy Policy",
+    privacyPolicyBody = "TO Messages works 100% locally on your device with zero ads, zero analytics, and no external servers.\n\n" +
+        "• SMS & MMS Permissions: Used solely to read, display, send, and manage your cellular text messages as your Default SMS app.\n" +
+        "• Contacts & Phone State: Used only on-device to display caller names/avatars and detect active SIM cards for Dual-SIM messaging.\n" +
+        "• Location (Optional): Requested only when you explicitly choose 'Location' in the '+' attachment menu to paste a map link into a text message.\n" +
+        "• Data Storage: All conversations, reactions, scheduled messages, and settings stay strictly on your device.\n\n" +
+        "Support: arsin.2123.44@gmail.com | @Espierz",
+    supportEmailLabel = "Support",
 )
 
 val PersianStrings = AppStrings(
@@ -513,4 +524,12 @@ val PersianStrings = AppStrings(
     moreReactions = "واکنش‌های بیشتر",
     myBubbleColor = "رنگ پیام‌های من",
     incomingBubbleColor = "رنگ پیام‌های طرف مقابل",
+    privacyPolicy = "حریم خصوصی",
+    privacyPolicyBody = "اپلیکیشن TO Messages به‌صورت ۱۰۰٪ آفلاین و محلی روی گوشی شما کار می‌کند، هیچ تبلیغات یا ردیابی ندارد و هیچ اطلاعاتی را به سرورهای خارجی ارسال نمی‌کند.\n\n" +
+        "• دسترسی پیامک (SMS/MMS): صرفاً برای خواندن، نمایش، ارسال و مدیریت پیامک‌های سیم‌کارت به‌عنوان برنامه پیش‌فرض پیامک استفاده می‌شود.\n" +
+        "• دسترسی مخاطبین و وضعیت تلفن: فقط روی دستگاه برای نمایش نام/تصویر مخاطب و تشخیص سیم‌کارت‌های فعال جهت ارسال دو سیم‌کارته استفاده می‌شود.\n" +
+        "• دسترسی موقعیت مکانی (اختیاری): فقط در صورتی که خودتان از منوی «+» گزینه لوکیشن را انتخاب کنید درخواست می‌شود تا لینک نقشه در متن پیامک قرار بگیرد.\n" +
+        "• نگهداری اطلاعات: تمامی پیام‌ها، واکنش‌ها، زمان‌بندی‌ها و تنظیمات فقط در حافظه گوشی شما ذخیره می‌شوند.\n\n" +
+        "پشتیبانی: arsin.2123.44@gmail.com | @Espierz",
+    supportEmailLabel = "ایمیل پشتیبانی",
 )

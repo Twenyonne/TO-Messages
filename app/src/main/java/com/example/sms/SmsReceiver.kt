@@ -43,13 +43,13 @@ class SmsReceiver : BroadcastReceiver() {
                             repo.markThreadRead(threadId, true)
                             soundManager.playReceivedInChatSound()
                         } else {
-                            soundManager.playReceiveSound()
                             SmsNotificationHelper.showIncomingNotification(
                                 context = context.applicationContext,
                                 threadId = threadId,
                                 address = address,
                                 senderName = displayName,
                                 body = body,
+                                prefs = app.container.preferencesManager.preferences.value,
                             )
                         }
                     }

@@ -829,6 +829,7 @@ class MessagesViewModel(
     fun setSoundsEnabled(enabled: Boolean) {
         hapticManager.tapLight()
         preferencesManager.setSoundsEnabled(enabled)
+        syncNotificationChannelAsync()
     }
 
     fun setHapticsEnabled(enabled: Boolean) {
@@ -839,6 +840,7 @@ class MessagesViewModel(
     fun setReceiveChime(chime: ReceiveChime) {
         hapticManager.tapLight()
         preferencesManager.setReceiveChime(chime)
+        syncNotificationChannelAsync()
         soundManager.playReceiveSound(overrideChime = chime)
     }
 
@@ -849,6 +851,7 @@ class MessagesViewModel(
 
     fun setCustomReceiveSound(uri: String?) {
         preferencesManager.setCustomReceiveSoundUri(uri)
+        syncNotificationChannelAsync()
         if (uri != null) soundManager.playReceiveSound()
     }
 
@@ -935,7 +938,15 @@ class MessagesViewModel(
     fun resetCustomSounds() {
         hapticManager.tapLight()
         preferencesManager.resetCustomSounds()
+        syncNotificationChannelAsync()
         soundManager.playReceiveSound()
+    }
+
+    private fun syncNotificationChannelAsync() {
+        val currentPrefs = preferences.value
+        viewModelScope.launch(Dispatchers.IO) {
+            SmsNotificationHelper.ensureChannel(container.appContext, currentPrefs)
+        }
     }
 
     companion object {

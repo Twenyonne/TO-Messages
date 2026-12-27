@@ -15,8 +15,7 @@
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
-    <!-- Optional manual GitHub Release update check (no background traffic or APK sideloading) -->
-    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Default / Bazaar & Myket builds stay 100% offline (INTERNET is merged only for GitHub Release builds) -->
     <!-- Optional runtime location permission requested only when user taps Location in chat '+' menu -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -107,6 +106,17 @@
         <receiver
             android:name=".sms.SmsActionReceiver"
             android:exported="false" />
+
+        <!-- Scoped FileProvider for granting SystemUI read access to cached custom notification chimes -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
     </application>
 

@@ -8,6 +8,9 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
+val enableGitHubUpdater =
+    (project.findProperty("enableGitHubUpdater") as? String)?.toBooleanStrictOrNull() ?: false
+
 android {
   namespace = "com.example"
   compileSdk { version = release(37) { minorApiLevel = 0 } }
@@ -16,8 +19,9 @@ android {
     applicationId = "com.aistudio.tomessages.rkvxnq"
     minSdk = 24
     targetSdk = 37
-    versionCode = 4
-    versionName = "1.7.0"
+    versionCode = 5
+    versionName = "1.8.0"
+    buildConfigField("boolean", "ENABLE_GITHUB_UPDATER", enableGitHubUpdater.toString())
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -68,6 +72,10 @@ android {
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
+  }
+  if (enableGitHubUpdater) {
+    sourceSets.getByName("debug").manifest.srcFile("src/github/AndroidManifest.xml")
+    sourceSets.getByName("release").manifest.srcFile("src/github/AndroidManifest.xml")
   }
 }
 

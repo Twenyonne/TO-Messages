@@ -34,9 +34,11 @@ import androidx.compose.material.icons.rounded.BlurOff
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SimCard
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -123,6 +125,7 @@ fun SettingsScreen(
 
     var isCheckingUpdates by remember { mutableStateOf(false) }
     var updateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
+    var showPrivacyDialog by remember { mutableStateOf(false) }
 
     val sendAudioPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -608,43 +611,101 @@ fun SettingsScreen(
                             color = colors.secondaryLabel,
                         )
                     }
+                    if (BuildConfig.ENABLE_GITHUB_UPDATER) {
+                        IosInsetDivider(startPadding = 58.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !isCheckingUpdates) {
+                                    isCheckingUpdates = true
+                                    scope.launch {
+                                        updateResult = UpdateChecker.checkLatest(BuildConfig.VERSION_NAME)
+                                        isCheckingUpdates = false
+                                    }
+                                }
+                                .padding(horizontal = 16.dp, vertical = 13.dp)
+                                .testTag("settings_check_updates_row"),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            SettingsBadgeIcon(icon = Icons.Rounded.SystemUpdate, bg = colors.accentBlue)
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = if (isCheckingUpdates) strings.checkingUpdates else strings.checkForUpdates,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = colors.label,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (isCheckingUpdates) {
+                                CircularProgressIndicator(
+                                    color = colors.accentBlue,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = colors.tertiaryLabel,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
                     IosInsetDivider(startPadding = 58.dp)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(enabled = !isCheckingUpdates) {
-                                isCheckingUpdates = true
-                                scope.launch {
-                                    updateResult = UpdateChecker.checkLatest(BuildConfig.VERSION_NAME)
-                                    isCheckingUpdates = false
-                                }
-                            }
+                            .clickable { showPrivacyDialog = true }
                             .padding(horizontal = 16.dp, vertical = 13.dp)
-                            .testTag("settings_check_updates_row"),
+                            .testTag("settings_privacy_row"),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        SettingsBadgeIcon(icon = Icons.Rounded.SystemUpdate, bg = colors.accentBlue)
+                        SettingsBadgeIcon(icon = Icons.Rounded.PrivacyTip, bg = Color(0xFF34C759))
                         Spacer(Modifier.width(12.dp))
                         Text(
-                            text = if (isCheckingUpdates) strings.checkingUpdates else strings.checkForUpdates,
+                            text = strings.privacyPolicy,
                             style = MaterialTheme.typography.bodyLarge,
                             color = colors.label,
                             modifier = Modifier.weight(1f),
                         )
-                        if (isCheckingUpdates) {
-                            CircularProgressIndicator(
-                                color = colors.accentBlue,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = colors.tertiaryLabel,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = colors.tertiaryLabel,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IosInsetDivider(startPadding = 58.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                try {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:arsin.2123.44@gmail.com")).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                    )
+                                } catch (_: Exception) {
+                                }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 13.dp)
+                            .testTag("settings_support_email_row"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SettingsBadgeIcon(icon = Icons.Rounded.Email, bg = Color(0xFF5856D6))
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = strings.supportEmailLabel,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = colors.label,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "arsin.2123.44@gmail.com",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.secondaryLabel,
+                        )
                     }
                     IosInsetDivider(startPadding = 58.dp)
                     Row(
@@ -710,7 +771,28 @@ fun SettingsScreen(
         }
     }
 
-    val activeUpdateResult = updateResult
+    if (showPrivacyDialog) {
+        AlertDialog(
+            onDismissRequest = { showPrivacyDialog = false },
+            containerColor = colors.cardBackground,
+            title = { Text(strings.privacyPolicy, color = colors.label) },
+            text = {
+                Text(
+                    text = strings.privacyPolicyBody,
+                    color = colors.secondaryLabel,
+                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showPrivacyDialog = false }) {
+                    Text(strings.done, color = colors.accentBlue, fontWeight = FontWeight.SemiBold)
+                }
+            },
+        )
+    }
+
+    val activeUpdateResult = if (BuildConfig.ENABLE_GITHUB_UPDATER) updateResult else null
     if (activeUpdateResult != null) {
         when (activeUpdateResult) {
             is UpdateCheckResult.UpdateAvailable -> {

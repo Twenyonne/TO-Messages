@@ -52,25 +52,46 @@ jobs:
           printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > TOClient-release.jks
           test -s TOClient-release.jks
 
-      - name: Build Signed Release APK
+      - name: Build Signed Release APK (GitHub) & Offline Market APK/AAB (Bazaar/Myket)
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          ./gradlew assembleRelease \
+          # 1) Offline Market build (default enableGitHubUpdater=false, zero INTERNET permission)
+          ./gradlew assembleRelease bundleRelease \
             -Pandroid.injected.signing.store.file="$PWD/TOClient-release.jks" \
             -Pandroid.injected.signing.store.password="$STORE_PASSWORD" \
             -Pandroid.injected.signing.key.alias="toclient" \
             -Pandroid.injected.signing.key.password="$KEY_PASSWORD" \
             --no-daemon
 
-      - name: Verify APK signature & package name
+          mkdir -p dist
+          MARKET_RAW_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          MARKET_RAW_AAB=$(find app/build/outputs/bundle/release -name "*.aab" | head -n 1)
+          test -n "$MARKET_RAW_APK"
+          test -n "$MARKET_RAW_AAB"
+          cp "$MARKET_RAW_APK" dist/market-release.apk
+          cp "$MARKET_RAW_AAB" dist/market-release.aab
+
+          # 2) GitHub build (enables Settings -> Check for Updates)
+          ./gradlew assembleRelease \
+            -PenableGitHubUpdater=true \
+            -Pandroid.injected.signing.store.file="$PWD/TOClient-release.jks" \
+            -Pandroid.injected.signing.store.password="$STORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="toclient" \
+            -Pandroid.injected.signing.key.password="$KEY_PASSWORD" \
+            --no-daemon
+
+          GH_RAW_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          test -n "$GH_RAW_APK"
+          cp "$GH_RAW_APK" dist/github-release.apk
+
+      - name: Verify APK signatures & package name
         id: apk
         run: |
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
-          RAW_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
-          test -n "$RAW_APK"
-          "$APKSIGNER" verify --print-certs "$RAW_APK"
+          "$APKSIGNER" verify --print-certs dist/github-release.apk
+          "$APKSIGNER" verify --print-certs dist/market-release.apk
 
           APP_VERSION=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
@@ -81,22 +102,31 @@ jobs:
             TAG_NAME="v${APP_VERSION}"
           fi
 
-          OUT_APK="TO-Messages-${TAG_NAME}.apk"
-          cp "$RAW_APK" "$OUT_APK"
+          OUT_GH_APK="TO-Messages-${TAG_NAME}.apk"
+          OUT_MARKET_APK="TO-Messages-Bazaar-Myket-${TAG_NAME}.apk"
+          OUT_MARKET_AAB="TO-Messages-Bazaar-Myket-${TAG_NAME}.aab"
+          cp dist/github-release.apk "$OUT_GH_APK"
+          cp dist/market-release.apk "$OUT_MARKET_APK"
+          cp dist/market-release.aab "$OUT_MARKET_AAB"
 
           echo "app_version=$APP_VERSION" >> "$GITHUB_OUTPUT"
           echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
-          echo "apk_path=$OUT_APK" >> "$GITHUB_OUTPUT"
+          echo "apk_path=$OUT_GH_APK" >> "$GITHUB_OUTPUT"
+          echo "market_apk_path=$OUT_MARKET_APK" >> "$GITHUB_OUTPUT"
+          echo "market_aab_path=$OUT_MARKET_AAB" >> "$GITHUB_OUTPUT"
 
       - name: Clean up temporary keystore
         if: always()
         run: rm -f TOClient-release.jks
 
-      - name: Upload TO Messages Signed Release APK
+      - name: Upload TO Messages Signed Release Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: TO-Messages-signed-release-apk
-          path: ${{ steps.apk.outputs.apk_path }}
+          name: TO-Messages-release-artifacts
+          path: |
+            ${{ steps.apk.outputs.apk_path }}
+            ${{ steps.apk.outputs.market_apk_path }}
+            ${{ steps.apk.outputs.market_aab_path }}
           if-no-files-found: error
 
       - name: Publish GitHub Release
@@ -106,10 +136,12 @@ jobs:
         run: |
           TAG="${{ steps.apk.outputs.tag_name }}"
           APK="${{ steps.apk.outputs.apk_path }}"
+          MARKET_APK="${{ steps.apk.outputs.market_apk_path }}"
+          MARKET_AAB="${{ steps.apk.outputs.market_aab_path }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK" --clobber
+            gh release upload "$TAG" "$APK" "$MARKET_APK" "$MARKET_AAB" --clobber
           else
-            gh release create "$TAG" "$APK" \
+            gh release create "$TAG" "$APK" "$MARKET_APK" "$MARKET_AAB" \
               --target "${{ github.sha }}" \
               --title "TO Messages $TAG" \
               --generate-notes
