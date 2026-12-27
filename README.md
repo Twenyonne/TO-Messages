@@ -54,23 +54,23 @@
 ## Highlights & Features
 
 ### Messaging & Dual-SIM
-- **Default SMS App Role:** Full incoming/outgoing SMS handling via carrier SIMs with inline notification reply and **Mark as Read** actions.
-- **Smart Dual-SIM Selection:** Switch active SIMs directly inside the chat composer bar, remember preferred SIM per conversation, and retry failed messages on the alternate SIM with one tap.
+- **Default SMS App Role:** Full incoming/outgoing SMS handling via carrier SIMs, multi-message notification stacking, silent `"You" / "شما"` inline notification replies on the incoming SIM, and **Mark as Read** actions.
+- **Smart Dual-SIM Control:** Shows your custom OS SIM card names, automatically switches the reply SIM to match the latest incoming message, reveals each message's SIM card below its timestamp on swipe-left, and retries failed messages on the alternate SIM with one tap.
 - **Failed Message Recovery:** Human-friendly error reasons, **Try Again**, **Switch SIM**, **Edit & Resend**, and **Delete**.
 - **Scheduled SMS:** Queue messages for later (*In 1 hour*, *Tomorrow 9:00 AM*, or custom date & time) with instant **Send Now** and **Cancel** controls.
 - **Quick Attachments (`+` Menu):** Share contact cards, attach your current GPS coordinates cleanly, apply send effects (*Slam*, *Gentle*, *Confetti*, *Hearts*), or insert quick replies.
 - **Clickable Links & Location Cards:** Web links (`https://`) and map links open directly; standalone location messages render as clean single-line map cards.
 
 ### Replies, Reactions & Navigation
-- **Tapbacks & Inline Quotes:** Long-press any bubble for quick emoji reactions and swipe/double-tap to quote-reply (with readable SMS fallback formatting so standard SMS phones understand them too).
-- **Telegram-Style Jump & Glow:** Tap any reply quote—or receive a new reaction—to smoothly scroll to the target message with a whole-capsule zoom and luminous highlight pulse.
-- **Fluid Gestures & Controls:** Interactive swipe-back across chats, settings, filters, and contact details; swipe-left/right to reveal timestamps; draggable glass scrollbar; and a floating **Jump to Latest** button.
+- **Tapbacks & Inline Quotes:** Long-press any bubble for quick emoji reactions (including Tapback removal sync) and swipe/double-tap to quote-reply with readable SMS fallback formatting.
+- **Telegram-Style Jump & Glow:** Tap any reply quote—or receive a new reaction—to smoothly scroll to the target message with an animated rainbow sweep aura.
+- **Fluid Gestures & Controls:** Interactive swipe-back across chats, settings, filters, and contact details (preserving inbox scroll position); swipe-to-reveal timestamps + SIM labels; frosted draggable glass scrollbar with floating date pill; and a floating **Jump to Latest** button.
 
 ### Search, Customization & Audio
 - **Global & In-Chat Search:** Instant normalized search (Persian/Arabic character & digit aware) across both conversation titles and full message history, with match counter and prev/next jump arrows.
 - **Organization Filters:** Filter threads by *All*, *Unread*, *Known Senders*, *Unknown Senders*, and *Pinned*.
-- **Personalization:** System/Light/Dark themes, iOS Blue or Classic Green bubbles, per-contact custom nicknames/avatars/chat wallpapers, and **Lite Glass Mode** (auto-enabled on lower-RAM phones for smooth 60fps scrolling).
-- **Notification-Routed Chimes:** Built-in chimes (*Tri-Tone*, *Crystal Note*, *Aurora*) plus custom `.mp3`/`.wav` picker routed strictly through the device Notification volume stream and silent/vibrate mode.
+- **Personalization:** System/Light/Dark themes, iOS Blue or Classic Green bubbles, incoming bubble styles, per-contact custom nicknames/avatars/chat wallpapers, and **Lite Glass Mode** (auto-enabled on lower-RAM phones for smooth 60fps scrolling).
+- **Channel-Routed Notification Chimes:** Built-in chimes (*Tri-Tone*, *Crystal Note*, *Aurora*) plus custom `.mp3`/`.wav` picker routed via dedicated Android notification channels (playing reliably over lockscreen/Doze and stopping immediately on swipe/dismissal).
 
 ---
 
@@ -78,16 +78,16 @@
 
 **TO Messages** یک پیام‌رسان پیش‌فرض پیامک برای اندروید با طراحی شیشه‌ای الهام‌گرفته از آیفون، پشتیبانی کامل از دو سیم‌کارت و زبان فارسی (با فونت **Vazirmatn** برای فارسی و **Inter** برای انگلیسی) است.
 
-- **امکانات کلیدی:** ارسال و دریافت واقعی پیامک سیم‌کارت، سوییچ سیم‌کارت در چت، زمان‌بندی پیامک، ارسال موقعیت مکانی و مخاطب، لینک‌های قابل کلیک، ری‌اکشن و ریپلای با پرش انیمیشنی، جست‌وجوی پیشرفته درون‌چتی و سراسری، اسکرول‌بار شیشه‌ای، بازگشت سراسری با کشیدن انگشت، ویرایش و ارسال مجدد پیام‌های ناموفق و اتصال صداها به کانال اعلان گوشی.
-- **حریم خصوصی:** کاملاً آفلاین و محلی روی گوشی، بدون تبلیغات و بدون ارسال داده‌ها به سرور خارجی.
+- **امکانات کلیدی:** ارسال و دریافت واقعی پیامک دو سیم‌کارت (نمایش نام سفارشی سیم‌کارت از تنظیمات گوشی، انتخاب خودکار سیم‌کارت پاسخ بر اساس آخرین پیام و نمایش سیم‌کارت زیر ساعت)، نوتیفیکیشن دسته‌بندی‌شده با پاسخ مستقیم تحت عنوان «شما» و صدای اختصاصی کانال اعلان، زمان‌بندی پیامک، ارسال موقعیت مکانی و مخاطب، لینک‌های قابل کلیک، ری‌اکشن (و حذف آن) و ریپلای با پرش انیمیشنی، جست‌وجوی پیشرفته درون‌چتی و سراسری، اسکرول‌بار شیشه‌ای با حفظ موقعیت لیست گفتگوها و بازگشت سراسری با کشیدن انگشت.
+- **حریم خصوصی:** کاملاً آفلاین و محلی روی گوشی، بدون تبلیغات و بدون ارسال داده‌ها به سرور خارجی (نسخه‌های کافه‌بازار و مایکت بدون هیچ دسترسی اینترنت منتشر می‌شوند).
 
 ---
 
 ## Releases & Updates
 
-Pre-built signed APKs are published automatically in [**GitHub Releases**](https://github.com/Twenyonne/TO-Messages/releases) on pushes to `main`/`master` (using `versionName` from `app/build.gradle.kts`, e.g. `v1.7.0`) or whenever a version tag (`v*`) is pushed.
+Pre-built signed APKs & AABs are published automatically in [**GitHub Releases**](https://github.com/Twenyonne/TO-Messages/releases) on pushes to `main`/`master` (using `versionName` from `app/build.gradle.kts`, e.g. `v1.9.0`) or whenever a version tag (`v*`) is pushed, including both the GitHub build (`TO-Messages-<tag>.apk`) and the offline Cafe Bazaar / Myket build (`TO-Messages-Bazaar-Myket-<tag>.apk` & `.aab` with zero `INTERNET` permission).
 
-Inside the app, you can also open **Settings → Check for Updates** to compare your installed version against the latest GitHub release tag.
+Inside the GitHub build, you can also open **Settings → Check for Updates** to compare your installed version against the latest GitHub release tag.
 
 ---
 
